@@ -25,9 +25,9 @@
 
   var SAVE_KEY = "animeFighterSaveV1";
   var REROLL_COST = 100;
-  var ROUND_TIME_MIN = 11; // timer acak per ronde, kayak Roblox (teramati 11-20)
-  var ROUND_TIME_MAX = 20;
-  var ROLL_BUFFER_MS = 2500; // v4.14: roll Secret ~2.45 dtk tidak boleh makan waktu
+  var ROUND_TIME_MIN = 25; // v4.16: timer tetap 25 dtk (game mikir stat tersembunyi)
+  var ROUND_TIME_MAX = 25;
+  var ROLL_BUFFER_MS = 4300; // v4.16: mencakup roll Secret + hold (~4.13 dtk) + margin
   // mikir tamu online — host menambahkan buffer ini ke endsAt tiap ronde.
   var WIN_REWARD = 100;
   var LOSE_REWARD = 15;
@@ -47,7 +47,7 @@
                           //   online, mySide, oppSide, myPlaced, oppPlaced, endsAt, startedAt}
   var cardBattle = null; // state adu kartu aktif
   var battleSeq = 0;     // token pembatal timer adu kartu
-  var LOCK_IN_MS = 280;  // jeda lock-in agar kartu terlihat terkunci di slot
+  var LOCK_IN_MS = 750;  // v4.16: jeda lock-in agar kartu & slot terisi sempat terbaca
   var lockInTimer = null;
 
   // ---------------- SAVE ----------------
@@ -224,9 +224,24 @@
   // ---------------- BANTU ----------------
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
-  function toast(msg) {
-    var t = $("toast"); t.textContent = msg; t.classList.add("show");
-    clearTimeout(t._timer); t._timer = setTimeout(function () { t.classList.remove("show"); }, 3200);
+  function toast(msg, durMs, isPlace) {
+    var t = $("toast");
+    if (!t) return;
+    t.textContent = msg;
+    t._isPlace = !!isPlace;
+    t.classList.add("show");
+    clearTimeout(t._timer);
+    t._timer = setTimeout(function () {
+      t.classList.remove("show");
+      t._isPlace = false;
+    }, durMs || 3000);
+  }
+  function hidePlaceToast() {
+    var t = $("toast");
+    if (!t || !t._isPlace) return;
+    clearTimeout(t._timer);
+    t.classList.remove("show");
+    t._isPlace = false;
   }
   function imgHtml(c, cls, eager) {
     if (c.img) return '<img class="' + (cls || "") + '" src="' + esc(c.img) + '" alt="' + esc(c.name) + '"' + (eager ? "" : ' loading="lazy"') + ' onerror="this.outerHTML=\'<div class=&quot;img-fallback&quot; style=&quot;background:' + esc(c.color) + '&quot;>' + esc(c.name.charAt(0)) + '</div>\'">';
@@ -451,12 +466,12 @@
   // ---------------- ROLL FX 5 TIER (v4.14, Neubrutalist + Stage Overlay) ----------------
   var TIER_RANK = { Common: 0, Rare: 1, Epic: 2, Legendary: 3, Mythical: 4, Secret: 5 };
   var RARE_FX = {
-    Common:    { pause: 0,   sfx: ["pop"],        fullscreen: false },
-    Rare:      { pause: 80,  sfx: ["rareChime"],  fullscreen: false },
-    Epic:      { pause: 180, sfx: ["epicImpact"], fullscreen: false },
-    Legendary: { pause: 280, sfx: ["legImpact"],  fullscreen: true },
-    Mythical:  { pause: 420, sfx: ["mythImpact"], fullscreen: true },
-    Secret:    { pause: 520, sfx: ["secImpact"],  fullscreen: true }
+    Common:    { pause: 0,   hold: 0,    sfx: ["pop"],        fullscreen: false },
+    Rare:      { pause: 120, hold: 400,  sfx: ["rareChime"],  fullscreen: false },
+    Epic:      { pause: 200, hold: 600,  sfx: ["epicImpact"], fullscreen: false },
+    Legendary: { pause: 320, hold: 800,  sfx: ["legImpact"],  fullscreen: true },
+    Mythical:  { pause: 460, hold: 1000, sfx: ["mythImpact"], fullscreen: true },
+    Secret:    { pause: 550, hold: 1200, sfx: ["secImpact"],  fullscreen: true }
   };
   var PARTICLE_POOL_SIZE = 14;
   var particlePool = [];
@@ -485,6 +500,9 @@
     if (rc && rc.querySelectorAll) {
       rc.querySelectorAll(".vs-side").forEach(function (s) {
         s.classList.remove("vs-spotlight", "vs-susp-epic", "vs-susp-legendary", "vs-fake-gold", "vs-flash-rare", "vs-recoil", "fx-shake-4", "fx-shake-6", "fx-shake-8");
+        s.querySelectorAll(".vs-card-wrap.vs-hold-pulse").forEach(function (w) {
+          w.classList.remove("vs-hold-pulse");
+        });
         s.querySelectorAll(".vs-side-slash, .vs-crack-layer").forEach(function (n) {
           if (n.parentNode) n.parentNode.removeChild(n);
         });
@@ -528,13 +546,25 @@
     var r = rarityOf(c);
     return r === "Common" ? "" : r.toLowerCase();
   }
-  function auraLayerHtml(c, forceTier) {
+  function auraLayerHtml(c, forceTier, compact) {
     var t = forceTier || auraTierOf(c);
     if (!t) return "";
-    var wisps = t === "rare" ? 2 : (t === "epic" ? 3 : 4);
-    var sparks = (t === "legendary" || t === "mythical" || t === "secret") ? 4 : 0;
-    var h = '<div class="aura-layer aura-' + t + '" aria-hidden="true"><div class="aura-glow"></div>';
-    for (var i = 1; i <= wisps; i++) h += '<span class="aura-wisp aura-w' + i + '"></span>';
+    var parts;
+    if (compact) {
+      // Layar akhir (.sd-mini): mahkota atas w1 (+ w2 utk Epic+), tanpa sayap & tanpa percikan.
+      parts = t === "rare" ? ["w1"] : ["w1", "w2"];
+    } else if (t === "rare") {
+      parts = ["w1"];
+    } else if (t === "epic") {
+      parts = ["w1", "w3", "w4"];
+    } else {
+      parts = ["w1", "w2", "w3", "w4"];
+    }
+    var sparks = (!compact && (t === "legendary" || t === "mythical" || t === "secret")) ? 4 : 0;
+    var h = '<div class="aura-layer aura-' + t + (compact ? ' aura-compact' : '') + '" aria-hidden="true">' +
+      '<div class="aura-glow"></div><div class="aura-flames">';
+    for (var i = 0; i < parts.length; i++) h += '<span class="aura-wisp aura-' + parts[i] + '"></span>';
+    h += '</div>';
     for (var j = 1; j <= sparks; j++) h += '<span class="aura-spark aura-sp' + j + '"></span>';
     return h + "</div>";
   }
@@ -660,9 +690,29 @@
   var ROLL_STEPS = [55, 58, 62, 68, 76, 88, 110, 145, 195, 270];
   var ROLL_OPP_LAG_MS = 220; // BOT mendarat setelah LO (saat non-fullscreen)
 
+  function celebrateLabel(tier) {
+    if (tier === "Secret") return "[ SECRET! ]";
+    if (tier === "Mythical") return "⚡ MYTHICAL! ⚡";
+    if (tier === "Legendary") return "★ LEGENDARY! ★";
+    if (tier === "Epic") return "⚡ EPIC! ⚡";
+    if (tier === "Rare") return "★ RARE! ★";
+    return "";
+  }
+  function setCardHoldPulse(sideEl, on) {
+    if (!sideEl || !sideEl.querySelector) return;
+    var w = sideEl.querySelector(".vs-card-wrap");
+    if (w && w.classList) w.classList.toggle("vs-hold-pulse", !!on);
+  }
+
   function runSpotlightSequence(mySeq, spotEl, spotLabel, spotChar, onFinish) {
     var r = rarityOf(spotChar);
+    var holdMs = rareFx(spotChar).hold || 0;
     var ov = $("rollStageOverlay");
+    var rc = $("rollCard");
+    function setRollBanner(txt) {
+      var rb = rc ? rc.querySelector(".vs-rolling-banner") : null;
+      if (rb && txt) rb.textContent = txt;
+    }
     function at(ms, fn) {
       rollTimers.push(setTimeout(function () {
         if (!match || match.over || rollSeq !== mySeq) return;
@@ -670,22 +720,26 @@
       }, ms));
     }
     if (r === "Legendary") {
-      // Antisipasi 280ms -> flash 60ms -> reveal 440ms (~2,05 dtk total)
+      // Antisipasi 320ms -> flash 60ms -> reveal 560ms + hold 800ms (~3,00 dtk total)
       if (ov) ov.className = "roll-stage-overlay rso-active rso-scrim-on";
       if (spotEl) spotEl.classList.add("vs-spotlight", "vs-susp-legendary");
-      bgmDuck(0.35, 60, 260, 300);
+      bgmDuck(0.35, 60, 300, 320);
       sfx.legRiser();
-      at(280, function () {
+      at(320, function () {
         if (ov) ov.className = "roll-stage-overlay rso-active rso-over rso-imp-leg";
       });
-      at(340, function () {
+      at(380, function () {
         if (ov) ov.className = "roll-stage-overlay rso-active rso-scrim-on rso-speed-leg";
         landSideCard(spotEl, spotLabel, spotChar, false);
         triggerParticles(spotEl, "Legendary");
         triggerArenaShake(spotEl, "fx-shake-4");
         sfx.legImpact();
+        setRollBanner(celebrateLabel("Legendary"));
       });
-      at(780, function () {
+      at(940, function () {
+        setCardHoldPulse(spotEl, true);
+      });
+      at(940 + holdMs, function () {
         clearStageOverlay();
         if (spotEl) spotEl.classList.add("vs-bg-legendary");
         onFinish();
@@ -693,10 +747,10 @@
       return;
     }
     if (r === "Mythical") {
-      // Fake-out emas 180ms -> crack 240ms -> impact frame 85ms -> reveal 440ms (~2,30 dtk total)
+      // Fake-out 460ms (180 gold + 280 crack) -> impact 100ms -> reveal 580ms + hold 1000ms (~3,40 dtk total)
       if (ov) ov.className = "roll-stage-overlay rso-active rso-scrim-on";
       if (spotEl) spotEl.classList.add("vs-spotlight", "vs-fake-gold");
-      bgmDuck(0.15, 50, 380, 350);
+      bgmDuck(0.15, 50, 440, 380);
       sfx.mythRiser();
       at(180, function () {
         sfx.mythCrack();
@@ -706,11 +760,11 @@
           spotEl.appendChild(ct); spotEl.appendChild(cb);
         }
       });
-      at(420, function () {
+      at(460, function () {
         if (spotEl) spotEl.classList.remove("vs-spotlight", "vs-fake-gold");
         if (ov) ov.className = "roll-stage-overlay rso-active rso-over rso-imp-myth";
       });
-      at(505, function () {
+      at(560, function () {
         if (ov) {
           ov.className = "roll-stage-overlay rso-active rso-myth-bg rso-speed-myth rso-banner-go";
           var bn = ov.querySelector(".rso-banner");
@@ -724,37 +778,45 @@
         triggerParticles(spotEl, "Mythical");
         triggerArenaShake(spotEl, "fx-shake-6");
         sfx.mythImpact();
+        setRollBanner(celebrateLabel("Mythical"));
       });
-      at(1045, function () {
+      at(1140, function () {
+        setCardHoldPulse(spotEl, true);
+      });
+      at(1140 + holdMs, function () {
         clearStageOverlay();
         if (spotEl) spotEl.classList.add("vs-bg-mythical");
         onFinish();
       });
       return;
     }
-    // SECRET: blackout 520ms (curtain 130 + tension 290 + slash 100) -> impact 70ms -> reveal 540ms (~2,45 dtk total)
+    // SECRET (Butir 7 + 9): tirai 150 + tension 400 + slash 220 -> impact 110 -> reveal 800 + hold 1200 (~4,13 dtk total)
     if (ov) ov.className = "roll-stage-overlay rso-active rso-over rso-curtain-closed";
-    bgmDuck(0, 40, 480, 420);
-    at(130, function () {
+    bgmDuck(0, 40, 770, 480);
+    at(150, function () {
       if (ov) ov.classList.add("rso-secret-tension");
       sfx.secHeartbeat();
     });
-    at(420, function () {
+    at(550, function () {
       if (ov) ov.classList.add("rso-secret-slash");
       sfx.secSlash();
     });
-    at(520, function () {
+    at(770, function () {
       if (ov) ov.className = "roll-stage-overlay rso-active rso-over rso-imp-sec";
     });
-    at(590, function () {
+    at(880, function () {
       if (ov) ov.className = "roll-stage-overlay rso-active rso-scrim-on rso-speed-sec";
       if (spotEl) spotEl.classList.add("vs-spotlight");
       landSideCard(spotEl, spotLabel, spotChar, false);
       triggerParticles(spotEl, "Secret");
       triggerArenaShake(spotEl, "fx-shake-8");
       sfx.secImpact();
+      setRollBanner(celebrateLabel("Secret"));
     });
-    at(1190, function () {
+    at(1680, function () {
+      setCardHoldPulse(spotEl, true);
+    });
+    at(1680 + holdMs, function () {
       clearStageOverlay();
       if (spotEl) spotEl.classList.add("vs-bg-secret");
       onFinish();
@@ -763,6 +825,7 @@
 
   function startRollScene(onDone) {
     clearRollScene();
+    hidePlaceToast(); // Butir 6: bersihkan toast pasang slot ronde sebelumnya
     if (!match || match.over || !match.roll) return;
     var mySeq = rollSeq;
     var myChar = match.online ? match.pair[match.mySide] : match.pair[match.turn];
@@ -770,7 +833,7 @@
     var rMy = tierRank(myChar), rOpp = tierRank(oppChar);
     var maxRank = Math.max(rMy, rOpp);
 
-    // Reduced-motion: versi tenang per tier + semua audio & bgmDuck tetap jalan.
+    // Reduced-motion: versi tenang per tier + hold singkat proporsional + semua audio & bgmDuck tetap jalan.
     if (isReducedMotion()) {
       match.rolling = true;
       renderMatch("landed");
@@ -787,14 +850,14 @@
       var spotR0 = rarityOf(spotChar0);
       if (maxRank >= 3 && ov0) {
         if (spotR0 === "Legendary") {
-          bgmDuck(0.35, 60, 260, 300);
+          bgmDuck(0.35, 60, 300, 320);
           ov0.className = "roll-stage-overlay rso-active rso-scrim-on rso-speed-leg";
         } else if (spotR0 === "Mythical") {
-          bgmDuck(0.15, 50, 380, 350);
+          bgmDuck(0.15, 50, 440, 380);
           ov0.className = "roll-stage-overlay rso-active rso-myth-bg";
           if (sides0[spotIdx0]) sides0[spotIdx0].classList.add("vs-rm-myth-frame");
         } else if (spotR0 === "Secret") {
-          bgmDuck(0, 40, 480, 420);
+          bgmDuck(0, 40, 770, 480);
           ov0.className = "roll-stage-overlay rso-active rso-secret-rm";
         }
         if (sides0[spotIdx0]) sides0[spotIdx0].classList.add("vs-spotlight");
@@ -805,7 +868,8 @@
         sfx.oppPlace();
         playRareSfx(oppChar);
       }, 320));
-      var rmDoneMs = maxRank >= 3 ? (spotR0 === "Secret" ? 800 : 620) : 340;
+      var rmHold = maxRank === 0 ? 0 : Math.round((rareFx(spotChar0).hold || 0) * 0.45);
+      var rmDoneMs = (maxRank >= 3 ? (spotR0 === "Secret" ? 800 : 620) : 340) + rmHold;
       rollTimers.push(setTimeout(function () {
         if (!match || match.over || rollSeq !== mySeq) return;
         clearStageOverlay();
@@ -879,7 +943,7 @@
         if (rb) rb.textContent = "MENAHAN...";
       }, spinEndT));
 
-      // +120ms kemudian spotlight / fake-out / blackout dimulai
+      // +120ms kemudian spotlight / fake-out / blackout dimulai (hold Butir 9 ada di akhir sequence)
       rollTimers.push(setTimeout(function () {
         if (!match || match.over || rollSeq !== mySeq) return;
         runSpotlightSequence(mySeq, spotSide, spotLabel, spotChar, finishRoll);
@@ -890,6 +954,7 @@
     // CABANG B: Keduanya Common / Rare / Epic (side-scoped, LO dulu lalu BOT +220ms)
     var pauseMy = rareFx(myChar).pause;
     var pauseOpp = rareFx(oppChar).pause;
+    var holdSideMs = Math.max(rareFx(myChar).hold || 0, rareFx(oppChar).hold || 0);
     if (rarityOf(myChar) === "Epic") {
       rollTimers.push(setTimeout(function () {
         if (!match || match.over || rollSeq !== mySeq) return;
@@ -917,20 +982,34 @@
         if (rightSide && rightDecoys[ROLL_STEPS.length - 1]) updateSpinSide(rightSide, rightDecoys[ROLL_STEPS.length - 1]);
       }, landMyT + 110));
     }
+    var landOppT = landMyT + ROLL_OPP_LAG_MS + pauseOpp;
     rollTimers.push(setTimeout(function () {
       if (!match || match.over || rollSeq !== mySeq) return;
       landSideCard(rightSide, oppLabel, oppChar, true);
       sfx.oppPlace();
       playRareSfx(oppChar);
-      setTimeout(function () {
-        if (!match || match.over || rollSeq !== mySeq) return;
-        clearStageOverlay();
-        var fMy = rarityEffects(myChar), fOpp = rarityEffects(oppChar);
-        if (leftSide && fMy.sideCls) leftSide.classList.add(fMy.sideCls);
-        if (rightSide && fOpp.sideCls) rightSide.classList.add(fOpp.sideCls);
-      }, 460);
-      finishRoll();
-    }, landMyT + ROLL_OPP_LAG_MS + pauseOpp));
+      if (holdSideMs > 0) {
+        var topTier = rMy >= rOpp ? rarityOf(myChar) : rarityOf(oppChar);
+        var rb = rc ? rc.querySelector(".vs-rolling-banner") : null;
+        if (rb) rb.textContent = celebrateLabel(topTier);
+        if (rMy >= 1) setCardHoldPulse(leftSide, true);
+        if (rOpp >= 1) setCardHoldPulse(rightSide, true);
+        rollTimers.push(setTimeout(function () {
+          if (!match || match.over || rollSeq !== mySeq) return;
+          clearStageOverlay();
+          var fMy = rarityEffects(myChar), fOpp = rarityEffects(oppChar);
+          if (leftSide && fMy.sideCls) leftSide.classList.add(fMy.sideCls);
+          if (rightSide && fOpp.sideCls) rightSide.classList.add(fOpp.sideCls);
+          finishRoll();
+        }, holdSideMs));
+      } else {
+        rollTimers.push(setTimeout(function () {
+          if (!match || match.over || rollSeq !== mySeq) return;
+          clearStageOverlay();
+        }, 520));
+        finishRoll();
+      }
+    }, landOppT));
   }
 
   function beginTurn(side) {
@@ -990,7 +1069,7 @@
     if (parts[key]) { toast("Slot " + slotLabel(key) + " udah terisi. Pilih slot kosong."); return; }
     parts[key] = match.roll.id;
     sfx.pop();
-    toast(match.roll.name + " masuk slot " + slotLabel(key) + ".");
+    toast(match.roll.name + " masuk slot " + slotLabel(key) + ".", 1100, true);
     if (match.online) {
       match.myPlaced = true;
       AFOnline.send({ t: "place", round: match.round, slot: key, charId: match.roll.id });
@@ -1044,6 +1123,7 @@
         var pa = rollUnique(match.a, []);
         var pb = rollUnique(match.b, [pa.id]);
         match.pair = { a: pa, b: pb };
+        match.endsAt += ROLL_BUFFER_MS; // v4.16: samakan dengan cabang tamu agar roll reroll tidak makan timer
         AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: pa.id, b: pb.id }, endsAt: match.endsAt, a: match.a, b: match.b });
         match.roll = match.pair[match.mySide];
         sfx.reroll();
@@ -1253,11 +1333,13 @@
     return { blows: blows, winner: hpA > 0 ? "A" : "B" };
   }
 
-  // ---------------- SHOWDOWN (v4.15 — ganti battle HP, AVG 5 slot lore = penentu) ----------------
-  var SD_COUNTDOWN_STEP_MS = 400; // 3 -> 2 -> 1 = 1200ms
-  var SD_SLAM_MS = 400;           // FIGHT! slam
-  var SD_SLOT_MS = 350;           // 5 slot x 350ms = 1750ms
-  var SD_WIN_HOLD_MS = 650;       // winner reveal sebelum layar akhir
+  // ---------------- SHOWDOWN (v4.16 — Close-Gap Slam + Press Hold, total 5,60 dtk) ----------------
+  var SD_COUNTDOWN_STEP_MS = 500; // 3 -> 2 -> 1 = 1500ms
+  var SD_ANTICIPATE_MS = 130;     // tarik mundur + FIGHT!
+  var SD_SLAM_MOVE_MS = 220;      // luncur menutup gap
+  var SD_IMPACT_HOLD_MS = 400;    // hold benturan + flash + shake (total slam phase = 750ms)
+  var SD_SLOT_MS = 450;           // 5 slot x 450ms = 2250ms (sambil panel tetap menempel)
+  var SD_WIN_HOLD_MS = 1100;      // winner isolation sebelum layar akhir
   var showdownTimers = [];
   var showdownRaf = 0;
 
@@ -1381,7 +1463,7 @@
     if (rB) rB.classList.add("sd-row-lit", bWinSlot ? "sd-row-win" : (aWinSlot ? "sd-row-lose" : "sd-row-draw"));
     if (mA) mA.textContent = aWinSlot ? "✓" : (bWinSlot ? "×" : "=");
     if (mB) mB.textContent = bWinSlot ? "✓" : (aWinSlot ? "×" : "=");
-    tweenAvgDisplay(prevA, cb.runAvgA, prevB, cb.runAvgB, 260, seq);
+    tweenAvgDisplay(prevA, cb.runAvgA, prevB, cb.runAvgB, 320, seq);
     var pA = $("sdPanelA"), pB = $("sdPanelB");
     if (pA && pB) {
       var aLead = cb.reverse ? (cb.runSumA < cb.runSumB) : (cb.runSumA > cb.runSumB);
@@ -1447,7 +1529,24 @@
       return;
     }
 
-    // 1) Countdown 3 -> 2 -> 1 (0ms, 400ms, 800ms)
+    // Ukur jarak celah aktual antara panel A & B setelah teks "FIGHT!" tampil (tanpa menebak px).
+    function measureShowdownSlam() {
+      var st = $("sdStage"), pA = $("sdPanelA"), pB = $("sdPanelB");
+      if (!st || !st.style) return;
+      var isDesk = (typeof window !== "undefined" && window.innerWidth >= 700);
+      var half = isDesk ? 62 : 29; // fallback matematis dari CSS (.sd-stage/.sd-center)
+      if (pA && pB && typeof pA.getBoundingClientRect === "function") {
+        var rA = pA.getBoundingClientRect(), rB = pB.getBoundingClientRect();
+        if (rA && rB && rA.width > 0 && rB.width > 0) {
+          var gap = isDesk ? (rB.left - rA.right) : (rB.top - rA.bottom);
+          if (gap > 4) half = Math.round(gap / 2);
+        }
+      }
+      st.style.setProperty("--slam-dist", half + "px");
+      st.style.setProperty("--slam-over", (half + 3) + "px");
+    }
+
+    // 1) Countdown 3 -> 2 -> 1 (0ms, 500ms, 1000ms)
     sfx.sdTick(3);
     at(SD_COUNTDOWN_STEP_MS, function () {
       var cd = $("sdCd"); if (cd) { cd.textContent = "2"; cd.classList.remove("sd-cd-pop"); void cd.offsetWidth; cd.classList.add("sd-cd-pop"); }
@@ -1458,18 +1557,33 @@
       sfx.sdTick(1);
     });
 
-    // 2) FIGHT! slam (t = 1200ms, durasi 400ms)
-    var slamT = SD_COUNTDOWN_STEP_MS * 3;
-    at(slamT, function () {
+    // 2a) FIGHT! + Anticipation tarik mundur (t = 1500ms, 130ms)
+    var fightT = SD_COUNTDOWN_STEP_MS * 3;
+    at(fightT, function () {
       cardBattle.reveal = true;
       var cd = $("sdCd"); if (cd) { cd.textContent = "FIGHT!"; cd.classList.add("sd-fight-pop"); }
-      var st = $("sdStage"); if (st) st.classList.add("sd-slammed");
-      bgmDuck(0.25, 40, 260, 320);
+      measureShowdownSlam();
+      var st = $("sdStage"); if (st) st.classList.add("sd-anticipate");
+    });
+
+    // 2b) Close-Gap Slam: kedua panel meluncur menutup gap hingga menempel di tengah (t = 1630ms, 220ms)
+    var moveT = fightT + SD_ANTICIPATE_MS;
+    at(moveT, function () {
+      var st = $("sdStage");
+      if (st) { st.classList.remove("sd-anticipate"); st.classList.add("sd-slammed"); }
+    });
+
+    // 2c) Impact Hold: benturan + flash 180ms + shake 260ms + sfx.sdSlam + bgmDuck (t = 1850ms, hold 400ms)
+    var impactT = moveT + SD_SLAM_MOVE_MS;
+    at(impactT, function () {
+      var st = $("sdStage");
+      if (st) st.classList.add("sd-impact");
+      bgmDuck(0.2, 40, 380, 350);
       sfx.sdSlam();
     });
 
-    // 3) AVG count-up + reveal 5 slot (t = 1600..3000ms, selesai 3350ms)
-    var revealStartT = slamT + SD_SLAM_MS;
+    // 3) AVG count-up + reveal 5 slot sambil panel tetap menempel (t = 2250..4500ms)
+    var revealStartT = impactT + SD_IMPACT_HOLD_MS;
     for (var i = 0; i < 5; i++) {
       (function (slotIdx) {
         at(revealStartT + slotIdx * SD_SLOT_MS, function () {
@@ -1478,14 +1592,16 @@
       })(i);
     }
 
-    // 4) Winner reveal (t = 3350ms, hold 650ms -> layar akhir di t = 4000ms)
+    // 4) Winner isolation (t = 4500ms, hold 1100ms -> layar akhir di t = 5600ms)
     var winT = revealStartT + 5 * SD_SLOT_MS;
     at(winT, function () {
       var winSide = cardBattle.winner, loseSide = winSide === "A" ? "B" : "A";
+      var st = $("sdStage");
       var wEl = $("sdPanel" + winSide), lEl = $("sdPanel" + loseSide);
       var cr = $("sdCrown" + winSide);
       var title = $("sdPhaseTitle");
       if (title) title.textContent = "PEMENANG: " + (winSide === "A" ? cardBattle.myName : cardBattle.oppName);
+      if (st) st.classList.add("sd-win-phase");
       if (wEl) { wEl.classList.remove("sd-trailing"); wEl.classList.add("sd-panel-win"); }
       if (lEl) { lEl.classList.remove("sd-leading"); lEl.classList.add("sd-panel-lose"); }
       if (cr) cr.classList.remove("hidden");
@@ -1516,8 +1632,9 @@
       var slotLose = reverse ? (v > ov) : (v < ov);
       var cmpCls = slotWin ? " sd-mini-win" : (slotLose ? " sd-mini-lose" : " sd-mini-draw");
       var delay = (baseIdx + i) * 35;
-      // Stage B: kartu tim pemenang memakai aura ungu mistis (Common diberi aura ungu tipis jika tim menang).
-      var winAura = isWinner ? auraLayerHtml(c, auraTierOf(c) || "rare") : "";
+      // v4.16: Common selalu polos bahkan di tim pemenang (tanpa fallback "rare").
+      var winTier = auraTierOf(c);
+      var winAura = (isWinner && winTier) ? auraLayerHtml(c, winTier, true) : "";
       var auraCls = winAura ? " has-win-aura" : "";
       cards += '<div class="sd-mini' + cmpCls + auraCls + '" style="animation-delay:' + delay + 'ms">' +
         winAura +
