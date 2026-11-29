@@ -1192,12 +1192,12 @@
       // v4.15: sembunyikan nilai stat selama match (hanya tampil jika revealed = true).
       html += '<div class="opp-row' + (c ? auraSlotCls(c) : "") + '">' +
         (c ? auraThumbHtml(c) +
-          '<span class="opp-info"><span class="opp-label">' + d.label + '</span>' +
+          '<span class="opp-info"><span class="opp-label"><span class="opp-label-full">' + d.label + '</span><span class="opp-label-short">' + d.key.toUpperCase() + '</span></span>' +
           '<span class="opp-name">' + esc(c.name) + '</span>' +
           '<span class="opp-move">' + esc(c.move) + '</span></span>' +
           (revealed ? '<span class="opp-val">' + statOf(c, d.key) + '</span>' : "") :
-          '<span class="opp-info"><span class="opp-label">' + d.label + '</span>' +
-          '<span class="opp-empty">— menunggu —</span></span>') +
+          '<span class="opp-info"><span class="opp-label"><span class="opp-label-full">' + d.label + '</span><span class="opp-label-short">' + d.key.toUpperCase() + '</span></span>' +
+          '<span class="opp-empty"><span class="opp-empty-long">— menunggu —</span><span class="opp-empty-short">…</span></span></span>') +
         "</div>";
     });
     $("oppPanel").innerHTML = html;
@@ -1286,7 +1286,7 @@
           (revealed ? '<span class="slot-val">' + statOf(c, d.key) + '</span>' : "");
       } else {
         html += '<span class="slot-info"><span class="slot-label">' + d.label + ' <span class="slot-sub">(' + d.sub + ')</span></span>' +
-          '<span class="slot-empty">+ Kosong — tap buat pasang ' + esc(match.roll.name) + '</span></span>' +
+          '<span class="slot-empty">+ Kosong</span></span>' /* v4.20 (U11): instruksi panjang sudah ada di #turnLabel */ +
           (revealed ? '<span class="slot-val slot-val-preview">' + statOf(match.roll, d.key) + '</span>' : "");
       }
       html += "</button>";

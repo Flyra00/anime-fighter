@@ -110,7 +110,8 @@ body:has(#arena:not(.hidden)) .tabs { display: none; }
 .btn:disabled { opacity: .45; cursor: default; box-shadow: 2px 2px 0 #111; }
 .btn-big { width: 100%; padding: 13px 16px; font-size: 15px; }
 .btn-green { background: #22C55E; color: #111; }
-.btn-purple { background: #8B5CF6; color: #FFFFFF; }
+/* v4.20 (U8): #7C3AED -> putih ~5.7:1 (dulu #8B5CF6 ~4.2:1, di bawah 4.5). */
+.btn-purple { background: #7C3AED; color: #FFFFFF; }
 .btn-red { background: #FF5252; color: #111; }
 .btn-blue { background: #2196F3; color: #111; }
 .btn-gray { background: #E5E7EB; color: #111; }
@@ -257,7 +258,8 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
   50% { transform: scale(1.06); }
 }
 .timer-danger {
-  color: #FFFFFF !important; background: #FF5252 !important;
+  /* v4.20 (U8): merah diperdalam supaya angka putih ~5:1. */
+  color: #FFFFFF !important; background: #D32F2F !important;
   animation: timerPulse 550ms ease-in-out infinite;
 }
 #turnLabel {
@@ -941,6 +943,8 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
   font-size: 13px; font-weight: 900; color: #111;
 }
 .opp-label { font-weight: 900; font-size: 10.5px; color: #111; width: 78px; flex-shrink: 0; letter-spacing: .3px; }
+/* v4.20 (U3): di <560px dipakai label singkat (STR/SPD/…) + placeholder "…". */
+.opp-label-short, .opp-empty-short { display: none; }
 .opp-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .opp-name { font-weight: 900; font-size: 14px; color: #111; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .opp-move {
@@ -1189,7 +1193,7 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
 .sd-row.sd-row-win .sd-row-val { background: #22C55E; color: #111; }
 .sd-row.sd-row-win .sd-row-mark { color: #15803D; }
 .sd-row.sd-row-lose { background: #FEE2E2; border-color: #DC2626; }
-.sd-row.sd-row-lose .sd-row-val { background: #FF5252; color: #FFFFFF; }
+.sd-row.sd-row-lose .sd-row-val { background: #D32F2F; color: #FFFFFF; } /* v4.20 (U8) */
 .sd-row.sd-row-lose .sd-row-mark { color: #DC2626; }
 .sd-row.sd-row-draw .sd-row-val { background: #FFEB3B; color: #111; }
 .sd-avg-box {
@@ -1459,15 +1463,20 @@ body:has(#matchPanel:not(.hidden)) .bg-layer.is-art::after {
     overflow: visible;
   }
   .opp-label {
-    width: 100%; font-size: 8.5px; letter-spacing: 0;
+    width: 100%; font-size: 10px; letter-spacing: .2px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
+  /* v4.20 (U3): 10px + kode 3 huruf supaya tidak terpotong di kolom 65px. */
+  .opp-label-full { display: none; }
+  .opp-label-short { display: inline; }
+  .opp-empty-long { display: none; }
+  .opp-empty-short { display: inline; }
   .opp-row img, .opp-row .img-fallback { width: 26px; height: 26px; }
   .opp-row .opp-info { order: -1; }
   .opp-move { display: none; }
   .opp-name { display: none; }
   .opp-val { margin-left: 0; font-size: 11px; padding: 1px 5px; }
-  .opp-empty { font-size: 10px; line-height: 26px; }
+  .opp-empty { font-size: 10px; line-height: 16px; }
   .roll-card-wrap { margin: 6px 0; padding: 16px 6px 6px; }
   .vs-side-label { margin-bottom: 10px; }
   .aura-layer { inset: -16px -8px -7px -8px; }

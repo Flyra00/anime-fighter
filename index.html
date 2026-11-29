@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Anime Fighter — Roll, Build, Battle!</title>
-<link rel="stylesheet" href="style.css?v=419">
+<link rel="stylesheet" href="style.css?v=420">
 </head>
 <body>
 <div id="bgLayer" class="bg-layer"></div>
@@ -70,7 +70,7 @@
         <button id="createRoomBtn" class="btn btn-red btn-big">BUAT ROOM BARU</button>
         <div class="room-divider"><span>ATAU GABUNG ROOM TEMAN</span></div>
         <div class="room-row">
-          <input id="roomCodeInput" type="text" placeholder="Kode 6 huruf" maxlength="6">
+          <input id="roomCodeInput" type="text" placeholder="Kode 6 huruf" maxlength="6" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
           <button id="joinRoomBtn" class="btn btn-blue">GABUNG</button>
         </div>
         <div id="roomInfo" class="room-info hidden">
@@ -116,7 +116,7 @@
     <div class="panel">
       <h2>SEMUA KARAKTER</h2>
       <div class="gallery-tools">
-        <input id="gallerySearch" type="text" placeholder="Cari nama / anime / jurus...">
+        <input id="gallerySearch" type="text" placeholder="Cari nama / anime / jurus..." inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
         <select id="galleryFilter">
           <option value="">Semua Rarity</option>
           <option value="Common">Common</option>
@@ -197,6 +197,6 @@
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="characters.js?v=413"></script>
 <script src="online.js?v=418"></script>
-<script src="app.js?v=419"></script>
+<script src="app.js?v=420"></script>
 </body>
 </html>
