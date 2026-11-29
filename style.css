@@ -173,7 +173,6 @@ body:has(#arena:not(.hidden)) .tabs { display: none; }
 .rarity-Rare { border-top: 6px solid #2196F3; }
 .rarity-Epic { border-top: 6px solid #8B5CF6; }
 .rarity-Legendary { border-top: 6px solid #F59E0B; }
-.rarity-Mythical { border-top: 6px solid #EC4899; }
 .rarity-Secret { border-top: 6px solid #06B6D4; }
 .rarity-tag {
   display: inline-block; font-size: 9.5px; font-weight: 900; letter-spacing: .7px;
@@ -184,7 +183,6 @@ body:has(#arena:not(.hidden)) .tabs { display: none; }
 .rarity-Rare .rarity-tag { background: #2196F3; color: #111; }
 .rarity-Epic .rarity-tag { background: #8B5CF6; color: #FFFFFF; }
 .rarity-Legendary .rarity-tag { background: #F59E0B; color: #111; }
-.rarity-Mythical .rarity-tag { background: #EC4899; color: #FFFFFF; }
 .rarity-Secret .rarity-tag { background: #22D3EE; color: #111; }
 
 .fighter-box { font-size: 15px; line-height: 1.6; }
@@ -454,10 +452,6 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
   animation: fxLandLeg 300ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
   box-shadow: 6px 6px 0 #111;
 }
-.vs-card-wrap.vs-land-mythical .card {
-  animation: fxLandLeg 320ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
-  box-shadow: 6px 6px 0 #111;
-}
 .vs-card-wrap.vs-land-secret .card {
   animation: fxLandSecret 360ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
 }
@@ -525,30 +519,8 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
 .vs-side.vs-bg-legendary {
   background: #FEF08A; outline: 3px solid #111;
 }
-.vs-side.vs-bg-mythical {
-  background: #FCE7F3; outline: 3px solid #EC4899;
-}
 .vs-side.vs-bg-secret {
   background: #111111; outline: 3px solid #FFEB3B;
-}
-
-/* Mythical fake-out crack (2 layer diagonal clip-path + translate) */
-.vs-crack-layer {
-  position: absolute; inset: 0; z-index: 8; pointer-events: none; border-radius: 10px;
-}
-.vs-crack-top {
-  background: #EC4899; border: 3px solid #111;
-  clip-path: polygon(0 0, 100% 0, 100% 38%, 0 64%);
-  animation: fxCrackTop 240ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
-}
-.vs-crack-bot {
-  background: #06B6D4; border: 3px solid #111;
-  clip-path: polygon(0 64%, 100% 38%, 100% 100%, 0 100%);
-  animation: fxCrackBot 240ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
-}
-.vs-side.vs-rm-myth-frame {
-  outline: 4px solid #EC4899;
-  background-image: repeating-linear-gradient(-35deg, #EC4899 0 3px, #111 3px 6px, #FCE7F3 6px 18px);
 }
 
 /* Stiker & Banner Rarity Neubrutalist (tajam, miring, hard-shadow — bukan pil bulat) */
@@ -568,14 +540,6 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
   left: 50%; right: auto; width: calc(100% - 8px); text-align: center;
   background: #111111; color: #FACC15; border: 3px solid #FACC15;
   font-size: 11px; padding: 3px 6px;
-  transform: translateX(-50%) rotate(-2deg);
-  animation: fxLegBannerSlide 260ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
-}
-.vs-banner-mythical {
-  left: 50%; right: auto; width: calc(100% - 6px); text-align: center;
-  background: #EC4899; color: #FFFFFF; border: 3px solid #111;
-  box-shadow: 4px 4px 0 #111; font-size: 11.5px; padding: 3px 6px;
-  --stamp-rot: -2deg;
   transform: translateX(-50%) rotate(-2deg);
   animation: fxLegBannerSlide 260ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
@@ -610,10 +574,6 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
   transition: opacity 200ms ease;
 }
 .roll-stage-overlay.rso-scrim-on .rso-scrim { opacity: 1; }
-.roll-stage-overlay.rso-myth-bg .rso-scrim {
-  opacity: 1;
-  background: linear-gradient(115deg, #111111 0 48%, #EC4899 48% 100%);
-}
 .roll-stage-overlay.rso-secret-rm .rso-scrim {
   opacity: 1; background: #0A0A0A;
   box-shadow: inset 0 0 0 4px #FFEB3B;
@@ -630,11 +590,6 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
   background: repeating-conic-gradient(from 0deg, #FACC15 0deg 9deg, #111111 9deg 18deg);
   animation: fxSpeedSpin 14s linear infinite;
 }
-.roll-stage-overlay.rso-speed-myth .rso-speedlines {
-  opacity: 0.85;
-  background: repeating-conic-gradient(from 0deg, #EC4899 0deg 8deg, #111111 8deg 15deg, #06B6D4 15deg 18deg);
-  animation: fxSpeedSpin 9s linear infinite;
-}
 .roll-stage-overlay.rso-speed-sec .rso-speedlines {
   opacity: 0.92;
   background: repeating-conic-gradient(from 0deg, #FFEB3B 0deg 7deg, #0A0A0A 7deg 18deg);
@@ -645,10 +600,6 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
 .rso-impact { position: absolute; inset: 0; opacity: 0; }
 .roll-stage-overlay.rso-imp-leg .rso-impact {
   opacity: 1; background: #FEF9C3;
-}
-.roll-stage-overlay.rso-imp-myth .rso-impact {
-  opacity: 1;
-  background: repeating-linear-gradient(-25deg, #111111 0 18px, #FFFFFF 18px 34px, #EC4899 34px 40px);
 }
 .roll-stage-overlay.rso-imp-sec .rso-impact {
   opacity: 1; background: #FFEB3B;
@@ -690,7 +641,7 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
   animation: fxSecretSlashLine 220ms ease-out both;
 }
 
-/* Full-width sweeping banner (Mythical) */
+/* Full-width sweeping banner overlay */
 .rso-banner {
   position: absolute; left: 0; right: 0; top: 24%;
   padding: 10px 12px; text-align: center; font-weight: 900; font-size: 20px; letter-spacing: 2px;
@@ -755,7 +706,6 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
 .vs-card-wrap.aura-wrap-rare .card { border-color: #6D28D9; }
 .vs-card-wrap.aura-wrap-epic .card { border-color: #7C3AED; }
 .vs-card-wrap.aura-wrap-legendary .card { border-color: #9333EA; }
-.vs-card-wrap.aura-wrap-mythical .card { border-color: #C026D3; }
 
 /* Butir 1: Opsi (a) — .aura-layer di z-index: 1, seluruh puncak api & halo menjulur keluar kotak kartu */
 .aura-layer {
@@ -834,16 +784,6 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
 }
 .aura-legendary .aura-flames { opacity: 0.96; }
 
-.aura-mythical .aura-glow {
-  opacity: 1;
-  background:
-    radial-gradient(ellipse at 50% 38%, rgba(236, 72, 153, 0.76) 0%, rgba(147, 51, 234, 0.78) 48%, rgba(88, 28, 135, 0) 82%);
-}
-.aura-mythical .aura-flames { opacity: 1; }
-.aura-mythical .aura-w2 {
-  background: linear-gradient(180deg, #FCE7F3 0%, #F472B6 38%, #A855F7 88%, #7E22CE 100%);
-}
-
 .aura-secret .aura-glow {
   opacity: 1;
   background:
@@ -861,8 +801,6 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
   will-change: transform, opacity;
 }
-.aura-mythical .aura-sp1,
-.aura-mythical .aura-sp3 { background: #F472B6; border-color: #831843; }
 .aura-secret .aura-spark { background: #FFEB3B; border-color: #581C87; }
 .aura-sp1 { left: 1px;  top: 14px; --sx: -6px; --sx2: 2px;  animation: auraSparkEmber 0.95s ease-out -0.10s infinite; }
 .aura-sp2 { right: 1px; top: 10px; --sx: 6px;  --sx2: -3px; animation: auraSparkEmber 1.12s ease-out -0.45s infinite; }
@@ -890,16 +828,11 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
 .slot-aura-rare .slot-aura-wisp { opacity: 0.65; }
 .slot-aura-epic .slot-aura-wisp { opacity: 0.85; }
 .slot-aura-legendary .slot-aura-wisp { opacity: 1; }
-.slot-aura-mythical .slot-aura-wisp::before {
-  background: linear-gradient(180deg, #F472B6 0%, #A855F7 62%, #581C87 100%);
-}
 .slot-aura-secret .slot-aura-wisp::before {
   background: linear-gradient(180deg, #FFEB3B 0%, #9333EA 62%, #581C87 100%);
 }
 .build-slot.has-slot-aura,
 .opp-row.has-slot-aura { border-color: #6D28D9; }
-.build-slot.slot-aura-mythical,
-.opp-row.slot-aura-mythical { border-color: #C026D3; }
 .build-slot.slot-aura-secret,
 .opp-row.slot-aura-secret { border-color: #7C3AED; background: #FAF5FF; }
 
@@ -1554,7 +1487,6 @@ body.reduce-motion .vs-card-wrap.vs-land .card,
 body.reduce-motion .vs-card-wrap.vs-land-rare .card,
 body.reduce-motion .vs-card-wrap.vs-land-epic .card,
 body.reduce-motion .vs-card-wrap.vs-land-legendary .card,
-body.reduce-motion .vs-card-wrap.vs-land-mythical .card,
 body.reduce-motion .vs-card-wrap.vs-land-secret .card,
 body.reduce-motion .vs-rare-banner,
 body.reduce-motion .vs-side.vs-flash-rare::before,

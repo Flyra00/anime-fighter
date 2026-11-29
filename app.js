@@ -158,20 +158,6 @@
         tone(n[i], 0.24, "triangle", 0.14, i * 0.06);
       }
     },
-    mythRiser: function () { tone(300, 0.16, "sawtooth", 0.09, 0, 680); },
-    mythCrack: function () {
-      noiseBurst(0.08, 0.24, 2800, 0, "highpass");
-      noiseBurst(0.11, 0.22, 4200, 0.06, "highpass");
-      tone(1400, 0.09, "square", 0.09, 0.02, 420);
-    },
-    mythImpact: function () {
-      tone(110, 0.26, "sine", 0.32, 0, 36); noiseBurst(0.13, 0.22, 650, 0, "lowpass");
-      var n = [587, 740, 880, 1175];
-      for (var i = 0; i < n.length; i++) {
-        tone(n[i], 0.26, "sawtooth", 0.1, i * 0.055);
-        tone(n[i] * 0.5, 0.24, "square", 0.07, i * 0.055);
-      }
-    },
     secHeartbeat: function () {
       tone(78, 0.11, "sine", 0.3, 0, 38);
       tone(82, 0.12, "sine", 0.32, 0.13, 36);
@@ -468,13 +454,12 @@
     return list;
   }
   // ---------------- ROLL FX 5 TIER (v4.14, Neubrutalist + Stage Overlay) ----------------
-  var TIER_RANK = { Common: 0, Rare: 1, Epic: 2, Legendary: 3, Mythical: 4, Secret: 5 };
+  var TIER_RANK = { Common: 0, Rare: 1, Epic: 2, Legendary: 3, Secret: 4 };
   var RARE_FX = {
     Common:    { pause: 0,   hold: 0,    sfx: ["pop"],        fullscreen: false },
     Rare:      { pause: 120, hold: 400,  sfx: ["rareChime"],  fullscreen: false },
     Epic:      { pause: 200, hold: 600,  sfx: ["epicImpact"], fullscreen: false },
     Legendary: { pause: 320, hold: 800,  sfx: ["legImpact"],  fullscreen: true },
-    Mythical:  { pause: 460, hold: 1000, sfx: ["mythImpact"], fullscreen: true },
     Secret:    { pause: 550, hold: 1200, sfx: ["secImpact"],  fullscreen: true }
   };
   var PARTICLE_POOL_SIZE = 14;
@@ -538,7 +523,6 @@
     if (!c) return { wrapCls: "", sideCls: "", banner: "" };
     var r = rarityOf(c);
     if (r === "Secret") return { wrapCls: " vs-land-secret vs-secret-skin", sideCls: "vs-bg-secret", banner: '<span class="vs-rare-banner vs-banner-secret">[ SECRET ]</span>' };
-    if (r === "Mythical") return { wrapCls: " vs-land-mythical", sideCls: "vs-bg-mythical", banner: '<span class="vs-rare-banner vs-banner-mythical">⚡ MYTHICAL ⚡</span>' };
     if (r === "Legendary") return { wrapCls: " vs-land-legendary", sideCls: "vs-bg-legendary", banner: '<span class="vs-rare-banner vs-banner-legendary">★ LEGENDARY ★</span>' };
     if (r === "Epic") return { wrapCls: " vs-land-epic", sideCls: "vs-bg-epic", banner: '<span class="vs-rare-banner vs-banner-epic">EPIC!</span>' };
     if (r === "Rare") return { wrapCls: " vs-land-rare", sideCls: "vs-bg-rare", banner: '<span class="vs-rare-banner vs-banner-rare">RARE</span>' };
@@ -564,7 +548,7 @@
     } else {
       parts = ["w1", "w2", "w3", "w4"];
     }
-    var sparks = (!compact && (t === "legendary" || t === "mythical" || t === "secret")) ? 4 : 0;
+    var sparks = (!compact && (t === "legendary" || t === "secret")) ? 4 : 0;
     var h = '<div class="aura-layer aura-' + t + (compact ? ' aura-compact' : '') + '" aria-hidden="true">' +
       '<div class="aura-glow"></div><div class="aura-flames">';
     for (var i = 0; i < parts.length; i++) h += '<span class="aura-wisp aura-' + parts[i] + '"></span>';
@@ -596,7 +580,6 @@
       Rare:      { count: 4,  radius: 82,  colors: ["#2196F3", "#FFFFFF"], shapes: ["fx-diamond"] },
       Epic:      { count: 8,  radius: 105, colors: ["#8B5CF6", "#FFFFFF", "#111111"], shapes: ["fx-tri", "fx-star"] },
       Legendary: { count: 10, radius: 132, colors: ["#FACC15", "#111111", "#FFFFFF"], shapes: ["fx-star", "fx-diamond"] },
-      Mythical:  { count: 12, radius: 155, colors: ["#EC4899", "#06B6D4", "#FFFFFF", "#111111"], shapes: ["fx-tri", "fx-star", "fx-bolt"] },
       Secret:    { count: 14, radius: 175, colors: ["#FFEB3B", "#FFFFFF", "#111111"], shapes: ["fx-bolt", "fx-star", "fx-diamond"] }
     }[tier];
     if (!cfg) return;
@@ -656,7 +639,7 @@
         sideEl.appendChild(sl);
         sideEl.classList.remove("vs-recoil"); void sideEl.offsetWidth; sideEl.classList.add("vs-recoil");
         triggerParticles(sideEl, "Epic");
-      } else if (sideScopedOnly && (r === "Legendary" || r === "Mythical" || r === "Secret")) {
+      } else if (sideScopedOnly && (r === "Legendary" || r === "Secret")) {
         triggerParticles(sideEl, "Epic");
       }
     }
@@ -696,7 +679,6 @@
 
   function celebrateLabel(tier) {
     if (tier === "Secret") return "[ SECRET! ]";
-    if (tier === "Mythical") return "⚡ MYTHICAL! ⚡";
     if (tier === "Legendary") return "★ LEGENDARY! ★";
     if (tier === "Epic") return "⚡ EPIC! ⚡";
     if (tier === "Rare") return "★ RARE! ★";
@@ -746,50 +728,6 @@
       at(940 + holdMs, function () {
         clearStageOverlay();
         if (spotEl) spotEl.classList.add("vs-bg-legendary");
-        onFinish();
-      });
-      return;
-    }
-    if (r === "Mythical") {
-      // Fake-out 460ms (180 gold + 280 crack) -> impact 100ms -> reveal 580ms + hold 1000ms (~3,40 dtk total)
-      if (ov) ov.className = "roll-stage-overlay rso-active rso-scrim-on";
-      if (spotEl) spotEl.classList.add("vs-spotlight", "vs-fake-gold");
-      bgmDuck(0.15, 50, 440, 380);
-      sfx.mythRiser();
-      at(180, function () {
-        sfx.mythCrack();
-        if (spotEl && document.createElement) {
-          var ct = document.createElement("div"); ct.className = "vs-crack-layer vs-crack-top";
-          var cb = document.createElement("div"); cb.className = "vs-crack-layer vs-crack-bot";
-          spotEl.appendChild(ct); spotEl.appendChild(cb);
-        }
-      });
-      at(460, function () {
-        if (spotEl) spotEl.classList.remove("vs-spotlight", "vs-fake-gold");
-        if (ov) ov.className = "roll-stage-overlay rso-active rso-over rso-imp-myth";
-      });
-      at(560, function () {
-        if (ov) {
-          ov.className = "roll-stage-overlay rso-active rso-myth-bg rso-speed-myth rso-banner-go";
-          var bn = ov.querySelector(".rso-banner");
-          if (bn) bn.textContent = "⚡ MYTHICAL ⚡";
-        }
-        if (spotEl) {
-          spotEl.querySelectorAll(".vs-crack-layer").forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
-          spotEl.classList.add("vs-spotlight");
-        }
-        landSideCard(spotEl, spotLabel, spotChar, false);
-        triggerParticles(spotEl, "Mythical");
-        triggerArenaShake(spotEl, "fx-shake-6");
-        sfx.mythImpact();
-        setRollBanner(celebrateLabel("Mythical"));
-      });
-      at(1140, function () {
-        setCardHoldPulse(spotEl, true);
-      });
-      at(1140 + holdMs, function () {
-        clearStageOverlay();
-        if (spotEl) spotEl.classList.add("vs-bg-mythical");
         onFinish();
       });
       return;
@@ -856,10 +794,6 @@
         if (spotR0 === "Legendary") {
           bgmDuck(0.35, 60, 300, 320);
           ov0.className = "roll-stage-overlay rso-active rso-scrim-on rso-speed-leg";
-        } else if (spotR0 === "Mythical") {
-          bgmDuck(0.15, 50, 440, 380);
-          ov0.className = "roll-stage-overlay rso-active rso-myth-bg";
-          if (sides0[spotIdx0]) sides0[spotIdx0].classList.add("vs-rm-myth-frame");
         } else if (spotR0 === "Secret") {
           bgmDuck(0, 40, 770, 480);
           ov0.className = "roll-stage-overlay rso-active rso-secret-rm";
@@ -926,7 +860,7 @@
     }
     var spinEndT = elapsed + ROLL_STEPS[ROLL_STEPS.length - 1]; // 1127ms
 
-    // CABANG A: Salah satu/keduanya Legendary, Mythical, atau Secret (urutan berbasis tier)
+    // CABANG A: Salah satu/keduanya Legendary atau Secret (urutan berbasis tier)
     if (maxRank >= 3) {
       var spotIsMy = rMy >= rOpp; // seri -> LO pegang spotlight
       var spotSide = spotIsMy ? leftSide : rightSide;
