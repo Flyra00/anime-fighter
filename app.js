@@ -319,7 +319,8 @@
       "</div></button>";
   }
   var galleryDirty = true;
-  function renderGallery() {
+  // v4.19 (U4): animateStagger=false -> render tanpa .card-stagger (tidak berkedip tiap ketikan).
+  function renderGallery(animateStagger) {
     var q = ($("gallerySearch").value || "").toLowerCase();
     var f = $("galleryFilter").value;
     var list = CHARACTERS.filter(function (c) {
@@ -327,7 +328,9 @@
       if (!q) return true;
       return (c.name + " " + c.anime + " " + c.move).toLowerCase().indexOf(q) !== -1;
     });
-    $("galleryGrid").innerHTML = list.map(function (c, idx) { return cardHtml(c, false, idx); }).join("") ||
+    $("galleryGrid").innerHTML = list.map(function (c, idx) {
+      return cardHtml(c, false, animateStagger === false ? undefined : idx);
+    }).join("") ||
       '<p class="hint">Tidak ketemu. Coba kata lain.</p>';
     galleryDirty = false;
   }
@@ -1782,6 +1785,22 @@
     }
     closeMatchUI();
   });
+  // v4.19 (U2): tombol keluar di HUD (panel atas) — arm 3 dtk, lalu keluar match.
+  var matchExitArmTimer = null;
+  $("matchExitBtn").addEventListener("click", function () {
+    var x = $("matchExitBtn");
+    if (match && !match.over && !x.classList.contains("armed")) {
+      sfx.click();
+      x.classList.add("armed");
+      toast("Tap ✕ lagi buat keluar match.");
+      clearTimeout(matchExitArmTimer);
+      matchExitArmTimer = setTimeout(function () { x.classList.remove("armed"); }, 3000);
+      return;
+    }
+    clearTimeout(matchExitArmTimer);
+    x.classList.remove("armed");
+    closeMatchUI();
+  });
   $("botBtn").addEventListener("click", function () { startMatch("bot"); });
   $("duelBtn").addEventListener("click", function () { startMatch("duel"); });
   $("rerollBtn").addEventListener("click", function () {
@@ -1790,8 +1809,13 @@
   });
 
   // ---------------- GALERI + TAB + SUARA ----------------
-  $("gallerySearch").addEventListener("input", renderGallery);
-  $("galleryFilter").addEventListener("change", renderGallery);
+  // v4.19 (U4): debounce 160ms — dulu tiap huruf me-render ulang 159 kartu.
+  var gallerySearchTimer = null;
+  $("gallerySearch").addEventListener("input", function () {
+    clearTimeout(gallerySearchTimer);
+    gallerySearchTimer = setTimeout(function () { renderGallery(false); }, 160);
+  });
+  $("galleryFilter").addEventListener("change", function () { renderGallery(); });
   document.querySelectorAll(".tab").forEach(function (tab) {
     tab.addEventListener("click", function () {
       sfx.click();
@@ -2157,9 +2181,30 @@
     $("roomStatus").textContent = "Bikin room baru atau gabung pakai kode teman lo.";
   }
 
+  // v4.19 (U6): state sibuk tombol jaringan. Jangan pernah mengunci permanen —
+  // fetch Metered gagal pun harus balik normal (fallback config lama tetap jalan).
+  var netBusyBtn = null, netBusyLabel = "", netBusyTimer = null;
+  function netBusy(btn, label) {
+    if (!btn) return;
+    if (netBusyBtn && netBusyBtn !== btn) netIdle();
+    netBusyLabel = btn.textContent;
+    netBusyBtn = btn;
+    btn.disabled = true;
+    btn.textContent = label || "Menyambung…";
+    clearTimeout(netBusyTimer);
+    netBusyTimer = setTimeout(netIdle, 30000); // jaring pengaman
+  }
+  function netIdle() {
+    clearTimeout(netBusyTimer);
+    if (!netBusyBtn) return;
+    netBusyBtn.disabled = false;
+    netBusyBtn.textContent = netBusyLabel;
+    netBusyBtn = null;
+  }
   function onlineSetupHandlers() {
     if (!window.AFOnline) return;
     AFOnline.onEvent = function (ev) {
+      netIdle(); // v4.19 (U6): event apa pun = proses sudah bergerak
       switch (ev.type) {
         case "waiting":
           $("roomInfo").classList.remove("hidden");
@@ -2240,8 +2285,9 @@
   $("createRoomBtn").addEventListener("click", function () {
     sfx.click();
     var name = ($("playerNameInput").value || "").trim();
-    if (window.AFOnline) AFOnline.createRoom(name);
     $("roomStatus").textContent = "Bikin room...";
+    netBusy($("createRoomBtn"), "Menyambung…"); // v4.19 (U6)
+    if (window.AFOnline) AFOnline.createRoom(name);
   });
   $("joinRoomBtn").addEventListener("click", function () {
     sfx.click();
@@ -2253,6 +2299,7 @@
     // v4.3 (Neon): status DULU baru joinRoom — kalau joinRoom emit error
     // sinkron (mis. kode < 4 huruf), pesannya tidak ketimpa "Join room ...".
     $("roomStatus").textContent = "Join room " + code.toUpperCase() + "...";
+    netBusy($("joinRoomBtn"), "Menyambung…"); // v4.19 (U6)
     if (window.AFOnline) AFOnline.joinRoom(code, name);
   });
   $("retryJoinBtn").addEventListener("click", function () {
@@ -2275,6 +2322,7 @@
   $("startOnlineBtn").addEventListener("click", function () {
     sfx.click();
     if (!window.AFOnline || !AFOnline.connected) { toast("Belum ada lawan di room."); return; }
+    netBusy($("startOnlineBtn"), "Menyambung…"); // v4.19 (U6)
     $("roomPanel").classList.add("hidden");
     startMatch("online");
     AFOnline.send({ t: "start", reverse: match.reverse });

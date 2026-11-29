@@ -236,7 +236,18 @@ input[type="text"]:focus, input[type="url"]:focus, select:focus {
   border-radius: 10px; padding: 8px 12px; margin: 0 0 8px;
   font-weight: 900; font-size: 14px; color: #111;
   box-shadow: 3px 3px 0 #111;
+  gap: 8px;
 }
+/* v4.19 (U2): tombol keluar di HUD atas — #matchBackBtn tetap ada, tabs tetap disembunyikan. */
+.match-exit {
+  flex-shrink: 0; width: 44px; height: 44px; min-width: 44px; margin-left: auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #FFFFFF; color: #111; border: 2px solid #111; border-radius: 999px;
+  font: inherit; font-size: 16px; font-weight: 900; line-height: 1; cursor: pointer;
+  box-shadow: 2px 2px 0 #111;
+}
+.match-exit:active { transform: translate(2px, 2px); box-shadow: 0 0 0 #111; }
+.match-exit.armed { background: #FF5252; color: #FFFFFF; }
 #timerLabel {
   background: #FFFFFF; border: 2px solid #111; border-radius: 999px;
   padding: 3px 10px; font-size: 13px; color: #111; font-weight: 900;
@@ -1486,11 +1497,16 @@ body:has(#matchPanel:not(.hidden)) .bg-layer.is-art::after {
   .sd-team-cards { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
   .gallery-tools { flex-direction: column; }
   .gallery-tools select { width: 100%; }
+  /* v4.19 (U5): toast nempel bawah di HP — topbar 2 baris (~100px) dulu ketutupan. */
+  .toast { top: auto; bottom: 16px; }
 }
 
 .match-cols { display: flex; flex-direction: column; }
-.match-col-slots { order: 1; }
-.match-col-opp { order: 2; }
+/* v4.19 (U1): di <700px strip lawan tampil DI ATAS slot (dulu order 1/2 → lawan
+   selalu di bawah lipatan selama ronde 25 dtk). Desktop >=700px di-override
+   balik ke kiri/kanan di media query bawah, jadi tidak berubah. */
+.match-col-slots { order: 2; }
+.match-col-opp { order: 1; }
 
 @media (min-width: 700px) {
   .match-cols {
