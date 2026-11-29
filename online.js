@@ -43,6 +43,8 @@
   // pernah "open"), tahap-2 = ICE (conn tidak pernah "open").
   var JOIN_STAGE1_MSG = "Tidak bisa nyambung ke server PeerJS (tahap 1) — cek internet lalu tap COBA LAGI.";
   var JOIN_STAGE2_MSG = "Tidak bisa nyambung langsung ke host (tahap 2) — pastikan host masih buka tab gamenya & belum pindah aplikasi, lalu tap COBA LAGI.";
+  // v4.17: relay gagal (r:0 + err 701) bukan salah host pindah tab — TURN-nya tak terjangkau.
+  var TURN_DEAD_MSG = "Relay jaringan gagal (TURN tidak terjangkau), coba ganti jaringan (WiFi/data).";
   var joinTimer = null;
   var connTimer = null;
 
@@ -86,12 +88,17 @@
   // di sim) — ringkasan kosong, pesan error tidak berubah.
   var iceDiag = null;
   function resetIceDiag() {
-    iceDiag = { attached: false, ice: "none", g: "new", h: 0, s: 0, r: 0, err: 0 };
+    iceDiag = { attached: false, ice: "none", g: "new", h: 0, s: 0, r: 0, err: 0, errs: [] };
   }
   function iceSummary() {
     if (!iceDiag || !iceDiag.attached) return "";
     var s = " [ICE:" + iceDiag.ice + " g:" + iceDiag.g + " h:" + iceDiag.h + " s:" + iceDiag.s + " r:" + iceDiag.r;
-    if (iceDiag.err) s += " err:" + iceDiag.err;
+    if (iceDiag.err) {
+      s += " err:" + iceDiag.err;
+      // v4.17: sebutkan URL server yang error — tanpa ini "701" tidak bisa ditindaklanjuti.
+      var firstErr = iceDiag.errs[0];
+      if (firstErr && firstErr.url) s += " " + firstErr.url;
+    }
     return s + "]";
   }
   function attachIceDiag(conn) {
@@ -110,6 +117,8 @@
       });
       pc.addEventListener("icecandidateerror", function (e) {
         if (e.errorCode) d.err = e.errorCode;
+        // v4.17: simpan SEMUA error ICE + URL server (dulu cuma kode terakhir).
+        try { d.errs.push({ code: e.errorCode || 0, url: e.url || "", text: e.errorText || "" }); } catch (err) {}
       });
       pc.addEventListener("iceconnectionstatechange", function () {
         d.ice = pc.iceConnectionState || d.ice;
@@ -133,16 +142,44 @@
     var code = Online.roomCode;
     var name = Online.myName;
     var diag = iceSummary(); // v4.5: tangkap SEBELUM destroy() — destroy() me-reset iceDiag
+    var turnDead = !!(iceDiag && iceDiag.err === 701 && iceDiag.r === 0); // v4.17
     clearJoinTimers();
     Online.destroy();
     Online.roomCode = code;
     Online.myName = name;
-    emit({ type: "error", message: (msg || JOIN_STAGE2_MSG) + diag });
+    emit({ type: "error", message: (turnDead ? TURN_DEAD_MSG : (msg || JOIN_STAGE2_MSG)) + diag });
   }
 
   // Daftar ulang ke signaling server dengan ID yang sama (af-XXXXXX) kalau
   // WebSocket ke cloud putus (mis. tab host di-suspend Android saat pindah
   // aplikasi). Guard wajib PeerJS 1.5.4: jangan reconnect peer yang destroyed.
+  // v4.17 (K3): peer.reconnect() cuma mendaftar ulang WebSocket signaling. DataChannel
+  // lama sudah mati dan TIDAK ikut hidup — jadi setelah sinyal pulih, tamu membuka
+  // DataChannel BARU ke room host (host menerima conn baru + kirim welcome/state, K1).
+  var dataRetryTimer = null;
+  function redialDataChannel(p, attempt) {
+    clearTimeout(dataRetryTimer);
+    if (!p || p.destroyed || p.disconnected) return;
+    if (Online.conn && Online.conn.open) return; // DataChannel baru sudah hidup
+    // Conn lama sudah mati: lepas referensinya SEBELUM close, supaya handler "close"-nya
+    // tidak dianggap "lawan keluar" oleh app (onlineOpponentLeft). Satu conn per percobaan.
+    if (Online.conn) {
+      var stale = Online.conn;
+      Online.conn = null;
+      try { stale.close(); } catch (e) {}
+    }
+    Online.connected = false;
+    if (!Online.isHost && Online.roomCode) {
+      try { wireConn(p.connect(PREFIX + Online.roomCode, { reliable: true })); } catch (e) {}
+    }
+    if (attempt >= 6) {
+      if (!Online.isHost) {
+        emit({ type: "error", message: "Gagal menyambung ulang ke host — tap COBA LAGI." });
+      }
+      return;
+    }
+    dataRetryTimer = setTimeout(function () { redialDataChannel(p, attempt + 1); }, 2000);
+  }
   function tryReconnect() {
     var p = Online.peer;
     if (!p || p.destroyed || !p.disconnected) return;
@@ -151,10 +188,12 @@
     emit({ type: "peer-disconnected", code: Online.roomCode });
     clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(function () {
-      Online.reconnecting = false;
-      if (Online.peer && !Online.peer.destroyed && Online.peer.disconnected) {
-        try { Online.peer.reconnect(); } catch (e) {}
-      }
+      var peer = Online.peer;
+      if (!peer || peer.destroyed || !peer.disconnected) { Online.reconnecting = false; return; }
+      try {
+        peer.reconnect();
+      } catch (e) { Online.reconnecting = false; return; }
+      redialDataChannel(peer, 0);
     }, 1500);
   }
 
@@ -189,7 +228,9 @@
     conn.on("open", function () {
       if (Online.conn !== conn) return; // conn lama yang telat — abaikan
       clearJoinTimers(); // join berhasil — matikan kedua timer tahap-1/2
+      clearTimeout(dataRetryTimer); // v4.17 (K3)
       Online.connected = true;
+      Online.reconnecting = false; // v4.17 (K3): baru sekarang reconnect benar-benar selesai
       emit({ type: "connected" });
     });
     conn.on("data", function (data) {
@@ -206,7 +247,9 @@
     conn.on("error", function (err) {
       if (Online.conn !== conn) return;
       clearJoinTimers(); // v4.3 (Neon): error conn juga matikan timer — jangan dobel emit
-      emit({ type: "error", message: "Koneksi ke lawan error." });
+      // v4.17: diagnostik ICE yang sama juga ditampilkan di sisi HOST (host answerer juga
+      // menggather kandidat), bukan cuma di koneksi tamu.
+      emit({ type: "error", message: "Koneksi ke lawan error." + iceSummary() });
     });
   }
 
@@ -225,7 +268,11 @@
     });
     peer.on("connection", function (conn) {
       if (Online.peer !== peer) { conn.close(); return; }
-      if (Online.conn && Online.connected) { conn.close(); return; } // room cuma 2 orang
+      // v4.17 (K3): conn lama yang sudah mati harus bisa diganti conn baru dari tamu
+      // yang rejoin (dulu cuma cek Online.connected, yang bisa nyangkut true).
+      var old = Online.conn;
+      if (old && old !== conn && Online.connected && old.open) { conn.close(); return; } // room cuma 2 orang
+      if (old && old !== conn) { try { old.close(); } catch (e) {} }
       wireConn(conn);
     });
     peer.on("disconnected", function () {
@@ -318,6 +365,7 @@
 
   Online.destroy = function () {
     clearTimeout(reconnectTimer);
+    clearTimeout(dataRetryTimer); // v4.17 (K3)
     clearJoinTimers();
     iceDiag = null; // v4.5: reset diagnostik — join baru mulai dari nol
     Online.reconnecting = false;

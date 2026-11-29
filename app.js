@@ -383,7 +383,8 @@
       online: mode === "online",
       mySide: (mode === "online" && window.AFOnline) ? (AFOnline.isHost ? "a" : "b") : "a",
       oppSide: (mode === "online" && window.AFOnline) ? (AFOnline.isHost ? "b" : "a") : "b",
-      myPlaced: false, oppPlaced: false, endsAt: 0, startedAt: Date.now()
+      myPlaced: false, oppPlaced: false, endsAt: 0, startedAt: Date.now(),
+      clockOffset: 0, myRerolls: 0, oppRerolls: 0, rerollExtendMs: 0
     };
     cardBattle = null; battleSeq++;
     $("battleMenu").classList.add("hidden");
@@ -393,7 +394,7 @@
     $("matchTitle").textContent = mode === "bot" ? "ADU KARTU VS BOT" : (mode === "duel" ? "DUEL TEMAN (1 LAYAR)" : "1VS1 ONLINE");
     sfx.matchStart();
     renderBadges();
-    if (mode === "online") return; // ronde pertama datang dari host (pesan round)
+    if (mode === "online") { onlineStartWatchdog(); return; } // ronde pertama datang dari host (pesan round)
     beginRound();
   }
   function beginRound() {
@@ -1017,7 +1018,7 @@
     match.roll = match.pair[side];
     // Online: timer ikut endsAt dari host. Lokal: acak 11-20 dtk.
     match.timeLeft = match.online
-      ? Math.max(0, Math.ceil((match.endsAt - Date.now()) / 1000))
+      ? Math.max(0, Math.min(30, Math.ceil((match.endsAt - onlineNow()) / 1000)))
       : ROUND_TIME_MIN + Math.floor(Math.random() * (ROUND_TIME_MAX - ROUND_TIME_MIN + 1));
     if (match.online) startTimer();
     startRollScene(function () {
@@ -1034,7 +1035,8 @@
     match.timerId = setInterval(function () {
       if (!match || match.over) { stopTimer(); return; }
       if (match.online) {
-        match.timeLeft = Math.max(0, Math.ceil((match.endsAt - Date.now()) / 1000));
+        // v4.17 (B3): sisa waktu dihitung di jam HOST (offset dari pesan round), bukan jam tamu mentah.
+        match.timeLeft = Math.max(0, Math.min(30, Math.ceil((match.endsAt - onlineNow()) / 1000)));
       } else {
         match.timeLeft--;
       }
@@ -1072,7 +1074,7 @@
     toast(match.roll.name + " masuk slot " + slotLabel(key) + ".", 1100, true);
     if (match.online) {
       match.myPlaced = true;
-      AFOnline.send({ t: "place", round: match.round, slot: key, charId: match.roll.id });
+      AFOnline.send({ t: "place", round: match.round, slot: key, charId: match.roll.id, side: match.mySide });
     }
     afterPlace();
   }
@@ -1116,6 +1118,7 @@
     if (match.online) {
       // Reroll cuma bisa sebelum ada yang pasang ronde ini.
       if (match.myPlaced || match.oppPlaced) { toast("Reroll cuma bisa sebelum ada yang pasang ronde ini."); return; }
+      if ((match.myRerolls || 0) >= 2) { toast("Reroll maksimal 2× per ronde."); return; } // v4.17 (K4)
       if (save.cash < REROLL_COST) { toast("Cash tidak cukup buat reroll (100 Cash)! Menang battle dulu."); return; }
       if (onlineIsHost()) {
         save.cash -= REROLL_COST;
@@ -1123,8 +1126,10 @@
         var pa = rollUnique(match.a, []);
         var pb = rollUnique(match.b, [pa.id]);
         match.pair = { a: pa, b: pb };
-        match.endsAt += ROLL_BUFFER_MS; // v4.16: samakan dengan cabang tamu agar roll reroll tidak makan timer
-        AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: pa.id, b: pb.id }, endsAt: match.endsAt, a: match.a, b: match.b });
+        match.myRerolls = (match.myRerolls || 0) + 1; // v4.17 (K4)
+        // v4.17 (K4): total perpanjangan endsAt per ronde maksimal 1x ROLL_BUFFER_MS.
+        if (!(match.rerollExtendMs > 0)) { match.endsAt += ROLL_BUFFER_MS; match.rerollExtendMs = ROLL_BUFFER_MS; }
+        AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: pa.id, b: pb.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: match.myPlaced, b: match.oppPlaced } });
         match.roll = match.pair[match.mySide];
         sfx.reroll();
         renderBadges();
@@ -1297,6 +1302,7 @@
   function finishMatch(partsA, partsB) {
     if (!match) return;
     match.over = true;
+    onlineStopWatchdog(); // v4.17 (K3)
     clearTimeout(lockInTimer); lockInTimer = null;
     stopTimer();
     clearRollScene();
@@ -1358,8 +1364,9 @@
   }
   // Penentu pemenang SHOWDOWN 100% deterministik & simetris di kedua device online:
   // 1) AVG 5 slot lore (integer sum 0..500; Reverse: terendah menang)
-  // 2) Tie-break 1: jumlah AVG keseluruhan 5 karakter lebih tinggi menang
-  // 3) Tie-break 2: firstStrikerIsA (spd->atk->id) pada slot pertama yang berbeda
+  // 2) Tie-break 1: jumlah stat keseluruhan 5 karakter (Reverse: terendah menang)
+  // 3) Tie-break 2: firstStrikerIsA (spd->atk->id) pada slot pertama yang berbeda (Reverse dibalik)
+  // 4) Semua seri (papan identik) = "draw" — SERI yang sama di kedua device, bukan mySide
   function resolveShowdownWinner(localParts, oppParts, reverse, mySide) {
     var sumA = 0, sumB = 0;
     SLOT_DEFS.forEach(function (d) {
@@ -1369,13 +1376,19 @@
     });
     if (sumA !== sumB) return reverse ? (sumA < sumB ? "A" : "B") : (sumA > sumB ? "A" : "B");
     var allA = sumAllCharStats(localParts), allB = sumAllCharStats(oppParts);
-    if (allA !== allB) return allA > allB ? "A" : "B";
+    // v4.17 (C1): tie-break 2 juga membalik di Reverse — dulu cuma AVG yang menghormati
+    // Reverse, jadi pemenangnya bisa melawan aturan yang tampil di UI.
+    if (allA !== allB) return (reverse ? allA < allB : allA > allB) ? "A" : "B";
     for (var i = 0; i < SLOT_DEFS.length; i++) {
       var k = SLOT_DEFS[i].key;
       var cA = charById(localParts[k]), cB = charById(oppParts[k]);
-      if (cA && cB && cA.id !== cB.id) return firstStrikerIsA(cA, cB) ? "A" : "B";
+      if (cA && cB && cA.id !== cB.id) {
+        var aStrikesFirst = firstStrikerIsA(cA, cB);
+        return (reverse ? !aStrikesFirst : aStrikesFirst) ? "A" : "B";
+      }
     }
-    return mySide === "b" ? "B" : "A";
+    // v4.17 (C1): papan identik = SERI, hasilnya sama di kedua HP (tanpa fallback mySide).
+    return "draw";
   }
   function sdSlotRowHtml(d, c, side, idx) {
     var t = auraTierOf(c);
@@ -1517,7 +1530,13 @@
       sfx.sdSlam();
       for (var k = 0; k < 5; k++) revealShowdownSlot(k, seq);
       at(450, function () {
-        var winSide = cardBattle.winner, loseSide = winSide === "A" ? "B" : "A";
+        var winSide = cardBattle.winner;
+        if (winSide === "draw") { // v4.17 (C1): seri — jangan mahkotai siapa pun
+          var ttlDraw = $("sdPhaseTitle"); if (ttlDraw) ttlDraw.textContent = "SERI";
+          sfx.sdWinnerPop();
+          return;
+        }
+        var loseSide = winSide === "A" ? "B" : "A";
         var wEl = $("sdPanel" + winSide), lEl = $("sdPanel" + loseSide);
         var cr = $("sdCrown" + winSide);
         if (wEl) { wEl.classList.remove("sd-trailing"); wEl.classList.add("sd-panel-win"); }
@@ -1595,7 +1614,14 @@
     // 4) Winner isolation (t = 4500ms, hold 1100ms -> layar akhir di t = 5600ms)
     var winT = revealStartT + 5 * SD_SLOT_MS;
     at(winT, function () {
-      var winSide = cardBattle.winner, loseSide = winSide === "A" ? "B" : "A";
+      var winSide = cardBattle.winner;
+      if (winSide === "draw") { // v4.17 (C1): seri — jangan mahkotai siapa pun
+        var ttlD = $("sdPhaseTitle"); if (ttlD) ttlD.textContent = "SERI";
+        var stD = $("sdStage"); if (stD) stD.classList.add("sd-win-phase");
+        sfx.sdWinnerPop();
+        return;
+      }
+      var loseSide = winSide === "A" ? "B" : "A";
       var st = $("sdStage");
       var wEl = $("sdPanel" + winSide), lEl = $("sdPanel" + loseSide);
       var cr = $("sdCrown" + winSide);
@@ -1663,7 +1689,10 @@
       '<span class="cb-score" id="cbScore">LO ' + cb.avgA.toFixed(1) + ' – ' + cb.avgB.toFixed(1) + ' LAWAN</span></div>';
     var winner = cb.winner;
     var msg;
-    if (winner === "A") {
+    if (winner === "draw") { // v4.17 (C1): seri — tidak ada reward, teks sama di kedua device
+      msg = "SERI! AVG " + cb.avgA.toFixed(1) + " vs " + cb.avgB.toFixed(1) + ".";
+      sfx.sdWinnerPop();
+    } else if (winner === "A") {
       msg = "👑 MENANG! AVG " + cb.avgA.toFixed(1) + " vs " + cb.avgB.toFixed(1) + ". +100 Cash, +1 Win!";
       if (cb.mode === "bot" || cb.mode === "online") { save.cash += WIN_REWARD; save.wins++; }
       sfx.win(); sfx.coin();
@@ -1678,7 +1707,7 @@
     if (cb.mode === "bot") rematchHtml = '<button id="rematchBtn" class="btn btn-red btn-big" style="margin-top:10px">REMATCH (BOT BARU)</button>';
     else if (cb.mode === "online") rematchHtml = '<button id="rematchBtn" class="btn btn-red btn-big" style="margin-top:10px">REMATCH (ONLINE)</button>';
     else if (cb.mode === "duel") rematchHtml = '<button id="rematchBtn" class="btn btn-blue btn-big" style="margin-top:10px">REMATCH (DUEL)</button>';
-    var resCls = winner === "A" ? "sd-result sd-result-win" : "sd-result sd-result-lose";
+    var resCls = winner === "A" ? "sd-result sd-result-win" : (winner === "draw" ? "sd-result" : "sd-result sd-result-lose");
     $("battleResult").innerHTML =
       '<div class="' + resCls + '">' + esc(msg) + '</div>' +
       '<div class="cb-sub">AVG SCORE lo <b>' + cb.avgA.toFixed(1) + '</b> <span class="sd-grade-chip">GRADE ' + cb.gradeA + '</span> · AVG lawan <b>' + cb.avgB.toFixed(1) + '</b> (Grade ' + cb.gradeB + ')</div>' +
@@ -1726,6 +1755,7 @@
   }
   function closeMatchUI(quiet) {
     sfx.click();
+    onlineStopWatchdog(); // v4.17 (K3)
     clearTimeout(lockInTimer); lockInTimer = null;
     clearShowdownTimers();
     stopTimer();
@@ -1805,6 +1835,65 @@
     return empty[Math.floor(Math.random() * empty.length)].key;
   }
 
+  // ---------------- v4.17: helper online (jam host, validasi, heartbeat) ----------------
+  // B3: endsAt adalah epoch jam HOST. Tamu menyimpan offset dari pesan host, jadi HP
+  // yang jamnya meleset (mis. +30 dtk) tidak langsung melihat "0 dtk".
+  function onlineNow() { return Date.now() + ((match && match.clockOffset) || 0); }
+  // K4: slot harus anggota SLOT_DEFS.
+  function isSlotKey(k) {
+    for (var i = 0; i < SLOT_DEFS.length; i++) { if (SLOT_DEFS[i].key === k) return true; }
+    return false;
+  }
+  // K3: heartbeat — pesan apa pun dari lawan dianggap hidup; diam 15 dtk = peringatan.
+  var onlineWatchdog = null, onlineLastMsgAt = 0, onlineStale = false;
+  function onlineStopWatchdog() { clearInterval(onlineWatchdog); onlineWatchdog = null; onlineStale = false; }
+  function onlineStartWatchdog() {
+    onlineStopWatchdog();
+    onlineLastMsgAt = Date.now();
+    onlineWatchdog = setInterval(function () {
+      if (!match || !match.online || match.over) { onlineStopWatchdog(); return; }
+      if (!window.AFOnline || !AFOnline.connected) return; // DataChannel belum hidup: status "Menyambung ulang…"
+      if (Date.now() - onlineLastMsgAt >= 15000) {
+        if (!onlineStale) { onlineStale = true; toast("Lawan tidak merespons — cek koneksi."); }
+        var tl = $("turnLabel");
+        if (tl) tl.textContent = "Lawan tidak merespons — cek koneksi";
+        return;
+      }
+      if (Date.now() - onlineLastMsgAt > 6000) AFOnline.send({ t: "ping" });
+    }, 4000);
+  }
+  // B5: catatan pembatalan di atas hasil terakhir (arena TIDAK dihapus).
+  function onlineLeaveNote(text) {
+    var box = $("battleResult");
+    if (!box || !box.parentNode) return;
+    var note = document.getElementById("onlineLeaveNote");
+    if (!note) {
+      note = document.createElement("div");
+      note.id = "onlineLeaveNote";
+      note.className = "sd-result sd-result-lose";
+      note.style.marginBottom = "10px";
+      box.parentNode.insertBefore(note, box);
+    }
+    note.textContent = text;
+  }
+  // B5: lawan keluar sebelum SHOWDOWN — layar pembatalan jelas, bukan arena kosong + toast.
+  function onlineShowCancelled(text) {
+    onlineStopWatchdog();
+    clearTimeout(lockInTimer); lockInTimer = null;
+    clearShowdownTimers();
+    stopTimer();
+    clearRollScene();
+    resetMatchBackBtn();
+    match = null;
+    cardBattle = null; battleSeq++;
+    $("matchPanel").classList.add("hidden");
+    $("battleBox").innerHTML = '<div class="cb-head"><span>MATCH DIBATALKAN</span></div>';
+    $("battleResult").innerHTML = "";
+    $("skipBattleBtn").classList.add("hidden");
+    $("arena").classList.remove("hidden");
+    onlineLeaveNote(text);
+  }
+
   // Host: mulai ronde (roll sepasang, kirim pesan round, terapkan lokal).
   function onlineBeginRound() {
     if (!match || match.over) return;
@@ -1815,23 +1904,31 @@
     match.endsAt = Date.now() + (ROUND_TIME_MIN + Math.floor(Math.random() * (ROUND_TIME_MAX - ROUND_TIME_MIN + 1))) * 1000 + ROLL_BUFFER_MS;
     match.myPlaced = false;
     match.oppPlaced = false;
-    AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: pa.id, b: pb.id }, endsAt: match.endsAt, a: match.a, b: match.b });
+    match.myRerolls = 0; match.oppRerolls = 0; match.rerollExtendMs = 0; // v4.17 (K4)
+    // ts = jam host saat kirim (B3), placed = status pasang per sisi supaya rejoin (K1) akurat.
+    AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: pa.id, b: pb.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: false, b: false } });
     beginTurn(match.mySide);
   }
 
   // Terapkan pesan round dari host (ronde baru maupun reroll).
-  function onlineApplyRound(msg) {
-    if (!match) startMatch("online"); // rejoin tengah match
-    if (!match || match.over) return;
-    if (msg.n !== match.round && msg.n !== match.round + 1) return; // ronde basi
+  function onlineApplyRound(msg, force) {
+    if (!match || match.over) {
+      if (match) return; // match lokal sudah selesai — pesan ronde telat, abaikan
+      startMatch("online"); // rejoin tengah match
+      force = true; // v4.17 (K1): tamu baru masuk — ronde berapa pun dari host diterima
+    }
+    if (!force && msg.n !== match.round && msg.n !== match.round + 1) return; // ronde basi
     match.reverse = !!msg.reverse;
+    if (msg.ts) match.clockOffset = msg.ts - Date.now(); // v4.17 (B3): offset jam host
     var oldPairA = match.pair.a ? match.pair.a.id : null;
     match.round = msg.n;
     match.pair = { a: charById(msg.pair.a), b: charById(msg.pair.b) };
     match.a = msg.a; match.b = msg.b;
     match.endsAt = msg.endsAt;
-    match.myPlaced = false;
-    match.oppPlaced = false;
+    // v4.17 (K1): papan yang dikirim host sudah memuat pasangan yang telanjur masuk —
+    // jangan reset ke false, kalau tidak tamu yang rejoin bisa pasang 2x di ronde ini.
+    match.myPlaced = msg.placed ? !!msg.placed[match.mySide] : false;
+    match.oppPlaced = msg.placed ? !!msg.placed[match.oppSide] : false;
     // Reroll tamu diterima: pair berubah -> potong 100 Cash sekali.
     if (match.rerollPending) {
       match.rerollPending = false;
@@ -1857,14 +1954,16 @@
     stopTimer();
     if (!match || match.over) return;
     if (!onlineIsHost()) { renderMatch(); return; }
+    var mRef = match, roundToken = match.round; // v4.17 (B2): token ronde untuk timer 1,5 dtk
     setTimeout(function () {
-      if (!match || match.over) return;
+      if (!match || match !== mRef || match.over) return;
+      if (match.round !== roundToken) return; // ronde sudah maju — jangan auto-place ronde baru
       if (!match.myPlaced) {
         var key = randomEmptySlot(onlineMyParts());
         if (key) {
           onlineMyParts()[key] = match.roll.id;
           match.myPlaced = true;
-          AFOnline.send({ t: "place", round: match.round, slot: key, charId: match.roll.id });
+          AFOnline.send({ t: "place", round: match.round, slot: key, charId: match.roll.id, side: match.mySide });
         }
       }
       if (!match.oppPlaced) {
@@ -1873,7 +1972,7 @@
         if (okey && oppChar) {
           onlineOppParts()[okey] = oppChar.id;
           match.oppPlaced = true;
-          AFOnline.send({ t: "place", round: match.round, slot: okey, charId: oppChar.id });
+          AFOnline.send({ t: "place", round: match.round, slot: okey, charId: oppChar.id, side: match.oppSide });
         }
       }
       onlineAdvanceIfReady();
@@ -1894,7 +1993,7 @@
     if (match.locking) return;
     match.locking = true;
     var fa = match.a, fb = match.b, mRef = match;
-    AFOnline.send({ t: "finish", a: match.a, b: match.b });
+    AFOnline.send({ t: "finish", a: match.a, b: match.b, reverse: match.reverse });
     renderMatch();
     clearTimeout(lockInTimer);
     lockInTimer = setTimeout(function () {
@@ -1912,13 +2011,19 @@
 
   function onlineHandleMessage(msg) {
     if (!msg || !msg.t) return;
+    onlineLastMsgAt = Date.now(); onlineStale = false; // v4.17 (K3): lawan masih hidup
     switch (msg.t) {
       case "join": // host: tamu masuk
         if (window.AFOnline) AFOnline.oppName = msg.name || "Pemain 2";
         var inMatch = !!(match && !match.over && match.pair && match.pair.a);
         if (inMatch) {
           AFOnline.send({ t: "welcome", name: AFOnline.myName, inMatch: true,
-            round: { n: match.round, reverse: match.reverse, pair: { a: match.pair.a.id, b: match.pair.b.id }, endsAt: match.endsAt, a: match.a, b: match.b } });
+            round: { n: match.round, reverse: match.reverse, pair: { a: match.pair.a.id, b: match.pair.b.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: match.myPlaced, b: match.oppPlaced } } });
+        } else if (cardBattle && cardBattle.mode === "online") {
+          // v4.17 (K1): match sudah selesai di host — tamu yang rejoin dapat state finish,
+          // bukan welcome kosong yang bikin dia nyangkut di room panel.
+          AFOnline.send({ t: "welcome", name: AFOnline.myName, inMatch: false });
+          AFOnline.send({ t: "finish", a: cardBattle.a, b: cardBattle.b, reverse: cardBattle.reverse });
         } else {
           AFOnline.send({ t: "welcome", name: AFOnline.myName, inMatch: false });
         }
@@ -1930,8 +2035,13 @@
         break;
       case "welcome": // tamu: host jawab
         if (window.AFOnline) AFOnline.oppName = msg.name || "Pemain 1";
-        $("roomStatus").textContent = "Terhubung dengan " + AFOnline.oppName + "! Menunggu host mulai match...";
-        if (msg.inMatch && msg.round) onlineApplyRound(msg.round);
+        if (msg.inMatch && msg.round) {
+          onlineApplyRound(msg.round, true); // v4.17 (K1): ronde berapa pun + resync penuh
+          $("roomStatus").className = "hint status-ok";
+          $("roomStatus").textContent = "Tersambung lagi — ronde " + (match ? match.round : "?") + "/5.";
+        } else {
+          $("roomStatus").textContent = "Terhubung dengan " + AFOnline.oppName + "! Menunggu host mulai match...";
+        }
         break;
       case "start": // tamu: host mulai
         startMatch("online");
@@ -1944,30 +2054,42 @@
       case "place":
         if (!match || match.over) break;
         if (msg.round !== match.round) break; // ronde basi
-        var oppParts = onlineOppParts();
-        if (oppParts[msg.slot]) break; // sudah terisi (auto-place host vs pesan telat)
-        oppParts[msg.slot] = msg.charId;
-        match.oppPlaced = true;
+        // v4.17 (B1): tulis ke papan PEMILIK slot, bukan selalu papan lawan.
+        var side = (msg.side === "a" || msg.side === "b") ? msg.side : match.oppSide;
+        if (onlineIsHost() && side !== match.oppSide) break; // host cuma menulis sisi tamu dari pesan tamu
+        if (!isSlotKey(msg.slot)) break;                     // v4.17 (K4): slot harus anggota SLOT_DEFS
+        var targetParts = side === "a" ? match.a : match.b;
+        if (targetParts[msg.slot]) break;                    // sudah terisi (auto-place vs pesan telat)
+        var ownerChar = match.pair[side];                    // v4.17 (K4): hanya karakter milik sisi itu
+        if (!ownerChar || msg.charId !== ownerChar.id) break; // charId karangan ditolak diam-diam
+        targetParts[msg.slot] = msg.charId;
+        if (side === match.mySide) match.myPlaced = true; else match.oppPlaced = true;
         sfx.oppPlace();
         renderMatch();
         if (onlineIsHost()) onlineAdvanceIfReady();
         break;
       case "reroll": // host: tamu minta reroll
         if (!match || match.over || !onlineIsHost()) break;
-        if (match.myPlaced || match.oppPlaced) {
-          // Sudah ada yang pasang: kirim ronde sekarang (pair sama) biar tamu batal.
-          AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: match.pair.a.id, b: match.pair.b.id }, endsAt: match.endsAt, a: match.a, b: match.b });
+        // v4.17 (K4): maks 2 reroll per ronde per pemain — kuota habis = tolak.
+        if (match.myPlaced || match.oppPlaced || (match.oppRerolls || 0) >= 2) {
+          // Sudah ada yang pasang / kuota habis: kirim ronde sekarang (pair sama) biar tamu batal.
+          AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: match.pair.a.id, b: match.pair.b.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: match.myPlaced, b: match.oppPlaced } });
           break;
         }
+        match.oppRerolls = (match.oppRerolls || 0) + 1;
         var rpa = rollUnique(match.a, []);
         var rpb = rollUnique(match.b, [rpa.id]);
         match.pair = { a: rpa, b: rpb };
-        match.endsAt += ROLL_BUFFER_MS; // v4.9.3: roll reroll juga tidak makan timer
-        AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: rpa.id, b: rpb.id }, endsAt: match.endsAt, a: match.a, b: match.b });
+        // v4.17 (K4): total perpanjangan endsAt per ronde maksimal 1x ROLL_BUFFER_MS.
+        if (!(match.rerollExtendMs > 0)) { match.endsAt += ROLL_BUFFER_MS; match.rerollExtendMs = ROLL_BUFFER_MS; }
+        AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: rpa.id, b: rpb.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: match.myPlaced, b: match.oppPlaced } });
         match.roll = match.pair[match.mySide];
         renderMatch();
         break;
       case "finish":
+        // v4.17 (K1): tamu rejoin setelah match selesai — belum ada match lokal, bangun dulu.
+        if (!match && window.AFOnline) startMatch("online");
+        if (match && msg.reverse !== undefined) match.reverse = !!msg.reverse; // K1: mode ikut host
         if (match && !match.over) {
           match.a = msg.a; match.b = msg.b;
           match.locking = true;
@@ -1988,6 +2110,11 @@
           if (onlineIsHost()) onlineBeginRound();
         }
         break;
+      case "ping": // v4.17 (K3): heartbeat ringan
+        if (window.AFOnline) AFOnline.send({ t: "pong" });
+        break;
+      case "pong":
+        break;
       case "leave":
         onlineOpponentLeft();
         break;
@@ -1997,15 +2124,26 @@
   function onlineOpponentLeft() {
     if (onlineLeaving) { onlineLeaving = false; return; } // kita yang keluar
     var wasHost = window.AFOnline && AFOnline.isHost;
+    var cb = (cardBattle && cardBattle.mode === "online") ? cardBattle : null;
+    var hadMatch = !!match;
+    var keepArena = !!(cb || hadMatch);
     toast("Lawan keluar room.");
-    if (match) closeMatchUI(true);
+    if (cb) {
+      // v4.17 (B5): SHOWDOWN sedang jalan / hasil sudah tampil — JANGAN hapus arena.
+      onlineStopWatchdog();
+      match = null;
+      onlineLeaveNote("Lawan keluar — " + (cb.over ? "hasil di atas sudah final." : "match dibatalkan."));
+    } else if (match) {
+      // v4.17 (B5): keluar sebelum SHOWDOWN — layar pembatalan jelas, bukan arena kosong.
+      onlineShowCancelled("Lawan keluar — match dibatalkan.");
+    }
     if (wasHost) {
       // Host tetap di room, tunggu lawan baru.
       $("roomPanel").classList.remove("hidden");
       $("startOnlineBtn").classList.add("hidden");
       $("roomStatus").textContent = "Lawan keluar — room " + AFOnline.roomCode + " masih buka, tunggu lawan baru.";
     } else {
-      onlineResetRoomPanel();
+      if (!keepArena) onlineResetRoomPanel();
       if (window.AFOnline) AFOnline.destroy();
     }
   }
@@ -2044,16 +2182,20 @@
           }
           break;
         case "peer-reconnected":
-          $("roomStatus").className = "hint status-ok";
-          $("roomStatus").textContent = "ROOM AKTIF kembali (" + ev.code + ") — siap menerima lawan.";
-          toast("Koneksi room tersambung ulang!");
+          // v4.17 (K3): signaling hidup lagi BUKAN berarti lawan bisa dihubungi.
+          // Status "ROOM AKTIF" baru boleh muncul setelah DataChannel baru "open".
+          $("roomStatus").className = "hint status-warn";
+          $("roomStatus").textContent = "Menyambung ulang… (room " + ev.code + ")";
           break;
         case "connected":
           $("retryJoinBtn").classList.add("hidden");
           if (!AFOnline.isHost) {
             AFOnline.send({ t: "join", name: AFOnline.myName });
             $("roomStatus").className = "hint status-ok";
-            $("roomStatus").textContent = "Terhubung! Menunggu host...";
+            $("roomStatus").textContent = "Tersambung — menunggu state dari host...";
+          } else {
+            $("roomStatus").className = "hint status-ok";
+            $("roomStatus").textContent = "ROOM AKTIF (" + AFOnline.roomCode + ") — lawan tersambung.";
           }
           break;
         case "message":
