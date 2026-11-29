@@ -59,17 +59,79 @@
   // openrelayproject/openrelayproject; TURN OpenRelay sekarang butuh
   // signup akun gratis + REST API untuk fetch iceServers. URL mati cuma
   // memperlambat gathering (Neon) dan bisa bikin timer 10 dtk fire duluan.
-  function peerOptions() {
-    return {
-      debug: 0,
-      config: {
-        iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" },
-          { urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"], username: "peerjs", credential: "peerjsp" }
-        ]
+  // v4.18 (K2): TURN bawaan PeerJS (eu-0/us-0) tidak menghasilkan SATU PUN relay
+  // candidate pada 2x tes lintas jaringan (29 Nov: [ICE:... r:0 err:701]), jadi
+  // relay tambahan diambil dari Metered Open Relay. Key kredensial TURN Metered
+  // memang untuk front-end (hanya bisa membaca daftar ICE server) — aman konstanta.
+  var METERED_DOMAIN = "anime-fighter.metered.live";
+  var METERED_API_KEY = "73de1f4f484cf34881ec28212b93fe40dcf9";
+  var METERED_TIMEOUT_MS = 5000;
+  var meteredIceServers = null; // hasil fetch (urutan respons dipertahankan)
+  var meteredFetch = null;      // promise — fetch SEKALI per page load
+  var meteredFailed = false;    // true = lanjut pakai config v4.17
+
+  // GET /api/v1/turn/credentials -> array iceServers (STUN + TURN Metered).
+  // Gagal apa pun (timeout / non-2xx / JSON rusak / array kosong) -> resolve(null),
+  // JANGAN throw: join harus tetap jalan dengan config lama.
+  function fetchMeteredIceServers() {
+    if (meteredFetch) return meteredFetch;
+    meteredFetch = new Promise(function (resolve) {
+      var done = false, timer = null, ctrl = null;
+      function finish(list) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (!list || !list.length) {
+          meteredFailed = true;
+          if (typeof console !== "undefined") { try { console.warn("Metered TURN fetch gagal — pakai STUN + TURN PeerJS."); } catch (e) {} }
+          resolve(null);
+          return;
+        }
+        meteredIceServers = list;
+        resolve(list);
       }
-    };
+      if (typeof fetch !== "function") { finish(null); return; }
+      var url = "https://" + METERED_DOMAIN + "/api/v1/turn/credentials?apiKey=" + encodeURIComponent(METERED_API_KEY);
+      try { ctrl = typeof AbortController === "function" ? new AbortController() : null; } catch (e) { ctrl = null; }
+      timer = setTimeout(function () { finish(null); if (ctrl) { try { ctrl.abort(); } catch (e) {} } }, METERED_TIMEOUT_MS);
+      fetch(url, ctrl ? { signal: ctrl.signal } : undefined).then(function (res) {
+        if (!res || !res.ok) throw new Error("http " + (res && res.status));
+        return res.json();
+      }).then(function (list) {
+        if (!Array.isArray(list)) return finish(null);
+        finish(list.filter(function (s) { return s && s.urls; }).map(function (s) {
+          return { urls: s.urls, username: s.username, credential: s.credential };
+        }));
+      }).catch(function () { finish(null); });
+    });
+    return meteredFetch;
+  }
+
+  function peerOptions() {
+    // v4.18: urutan penting — STUN Google dulu (kandidat langsung), lalu relay
+    // Metered, lalu TURN PeerJS terakhir sebagai fallback (tetap dipertahankan).
+    var iceServers = [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" }
+    ];
+    if (meteredIceServers) iceServers = iceServers.concat(meteredIceServers);
+    iceServers.push({ urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"], username: "peerjs", credential: "peerjsp" });
+    return { debug: 0, config: { iceServers: iceServers } };
+  }
+
+  // v4.18: fetch Metered SEBELUM new Peer() dan SEBELUM timer join mulai —
+  // waktu fetch tidak boleh memakan jatah 12 dtk (tahap-1) / 10 dtk (tahap-2).
+  function buildPeerOptions() {
+    if (!meteredFetch) setRoomStatus("Mengambil server relay...");
+    return fetchMeteredIceServers().then(function () { return peerOptions(); });
+  }
+
+  function setRoomStatus(text) {
+    if (typeof document === "undefined") return;
+    try {
+      var el = document.getElementById("roomStatus");
+      if (el) el.textContent = text; // class dibiarkan (jangan reset .className milik app.js)
+    } catch (e) {}
   }
 
   function clearJoinTimers() {
@@ -99,6 +161,8 @@
       var firstErr = iceDiag.errs[0];
       if (firstErr && firstErr.url) s += " " + firstErr.url;
     }
+    // v4.18 (K2): fetch kredensial Metered gagal — catat di log ICE.
+    if (meteredFailed) s += " metered:fetch-failed";
     return s + "]";
   }
   function attachIceDiag(conn) {
@@ -284,7 +348,12 @@
       if (err && err.type === "unavailable-id") {
         try { peer.destroy(); } catch (e) {}
         Online.roomCode = makeCode();
-        wireHostPeer(new Peer(PREFIX + Online.roomCode, peerOptions()));
+        var newCode = Online.roomCode;
+        // v4.18: opsi Peer perlu fetch Metered dulu — jaga room code tetap sama.
+        buildPeerOptions().then(function (opts) {
+          if (!Online.isHost || Online.roomCode !== newCode) return; // room lain sudah dibuat
+          wireHostPeer(new Peer(PREFIX + newCode, opts));
+        });
         return;
       }
       emit({ type: "error", message: "Gagal buat room. Coba lagi." });
@@ -298,7 +367,12 @@
     Online.isHost = true;
     Online.myName = name || "Pemain 1";
     Online.roomCode = makeCode();
-    wireHostPeer(new Peer(PREFIX + Online.roomCode, peerOptions()));
+    var code = Online.roomCode;
+    // v4.18: new Peer() menunggu fetch Metered (di-cache; retry tidak fetch ulang).
+    buildPeerOptions().then(function (opts) {
+      if (!Online.isHost || Online.roomCode !== code) return; // room lain sudah dibuat
+      wireHostPeer(new Peer(PREFIX + code, opts));
+    });
   };
 
   // Tamu: join room pakai kode.
@@ -310,38 +384,43 @@
     Online.isHost = false;
     Online.myName = name || "Pemain 2";
     Online.roomCode = cleanCode;
-    var peer = new Peer(peerOptions());
-    Online.peer = peer;
-    clearJoinTimers();
-    // Tahap-1: peer tidak pernah "open" (mis. WebSocket ke PeerJS cloud tidak
-    // nyambung dari jaringan tamu) — jangan gantung diam selamanya.
-    joinTimer = setTimeout(function () { failJoinTimeout(peer, JOIN_STAGE1_MSG); }, JOIN_TIMEOUT_MS);
-    peer.on("open", function () {
-      if (Online.peer !== peer) return; // peer lama yang telat buka — abaikan
-      clearTimeout(joinTimer);
-      joinTimer = null;
-      // Tahap-2: peer "open" tapi conn tidak pernah "open" (mis. host
-      // ke-suspend saat pindah aplikasi) — jangan gantung diam selamanya.
-      connTimer = setTimeout(function () { failJoinTimeout(peer, JOIN_STAGE2_MSG); }, CONN_TIMEOUT_MS);
-      var conn = peer.connect(PREFIX + Online.roomCode, { reliable: true });
-      wireConn(conn);
-    });
-    peer.on("disconnected", function () {
-      if (Online.peer !== peer) return;
-      tryReconnect();
-    });
-    peer.on("error", function (err) {
-      if (Online.peer !== peer) return;
-      clearJoinTimers(); // error apapun mematikan timer — jangan dobel emit
-      if (err && err.type === "peer-unavailable") {
-        emit({
-          type: "peer-unavailable",
-          code: Online.roomCode,
-          message: "Room " + Online.roomCode + " tidak ketemu. Pastikan host masih buka tab gamenya & belum pindah aplikasi, lalu tap COBA LAGI."
-        });
-        return;
-      }
-      emit({ type: "error", message: "Gagal join room. Coba lagi." });
+    // v4.18 (K2): peer baru dibuat SETELAH opsi (termasuk relay Metered) siap,
+    // dan timer tahap-1 baru start setelah itu — fetch tidak memakan jatah 12 dtk.
+    buildPeerOptions().then(function (opts) {
+      if (Online.isHost || Online.roomCode !== cleanCode) return; // join lain sudah jalan
+      var peer = new Peer(opts);
+      Online.peer = peer;
+      clearJoinTimers();
+      // Tahap-1: peer tidak pernah "open" (mis. WebSocket ke PeerJS cloud tidak
+      // nyambung dari jaringan tamu) — jangan gantung diam selamanya.
+      joinTimer = setTimeout(function () { failJoinTimeout(peer, JOIN_STAGE1_MSG); }, JOIN_TIMEOUT_MS);
+      peer.on("open", function () {
+        if (Online.peer !== peer) return; // peer lama yang telat buka — abaikan
+        clearTimeout(joinTimer);
+        joinTimer = null;
+        // Tahap-2: peer "open" tapi conn tidak pernah "open" (mis. host
+        // ke-suspend saat pindah aplikasi) — jangan gantung diam selamanya.
+        connTimer = setTimeout(function () { failJoinTimeout(peer, JOIN_STAGE2_MSG); }, CONN_TIMEOUT_MS);
+        var conn = peer.connect(PREFIX + Online.roomCode, { reliable: true });
+        wireConn(conn);
+      });
+      peer.on("disconnected", function () {
+        if (Online.peer !== peer) return;
+        tryReconnect();
+      });
+      peer.on("error", function (err) {
+        if (Online.peer !== peer) return;
+        clearJoinTimers(); // error apapun mematikan timer — jangan dobel emit
+        if (err && err.type === "peer-unavailable") {
+          emit({
+            type: "peer-unavailable",
+            code: Online.roomCode,
+            message: "Room " + Online.roomCode + " tidak ketemu. Pastikan host masih buka tab gamenya & belum pindah aplikasi, lalu tap COBA LAGI."
+          });
+          return;
+        }
+        emit({ type: "error", message: "Gagal join room. Coba lagi." });
+      });
     });
   };
 
