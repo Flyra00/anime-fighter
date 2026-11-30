@@ -201,9 +201,9 @@ const CHARACTERS = [
 ];
 
 const RARITIES = {
-  Common: { weight: 40, color: "#b8b8b8" },
-  Rare: { weight: 28, color: "#3c8cff" },
-  Epic: { weight: 14, color: "#aa50ff" },
+  Common: { weight: 25, color: "#b8b8b8" },
+  Rare: { weight: 33, color: "#3c8cff" },
+  Epic: { weight: 24, color: "#aa50ff" },
   Legendary: { weight: 11, color: "#ffb400" },
   Secret: { weight: 7, color: "#00d4ff" },
 };

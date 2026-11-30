@@ -338,16 +338,30 @@
   // Roll 1 karakter acak (rarity ikut rate) yang BELUM dipakai fighter ini
   // dan bukan salah satu id di excludeIds (biar sepasang tidak kembar).
   function rollUnique(parts, excludeIds) {
-    var c = null, tries = 0;
+    var c = null, tries = 0, used;
     while (tries < 60) {
       c = rollCharacter();
-      var used = false;
+      used = false;
       SLOT_DEFS.forEach(function (d) { if (parts[d.key] === c.id) used = true; });
       if (excludeIds && excludeIds.indexOf(c.id) !== -1) used = true;
-      if (!used) break;
+      if (!used) return c;
       tries++;
     }
-    return c;
+    // Fallback absolut (bukan return c terakhir yang bisa kembar):
+    var avail = CHARACTERS.filter(function (ch) {
+      var taken = false;
+      SLOT_DEFS.forEach(function (d) { if (parts[d.key] === ch.id) taken = true; });
+      return !taken && (!excludeIds || excludeIds.indexOf(ch.id) === -1);
+    });
+    return avail.length ? avail[Math.floor(Math.random() * avail.length)] : c;
+  }
+  function drawMatchPair(m) {
+    if (!m.drawnIds) m.drawnIds = [];
+    var pa = rollUnique(m.a, m.drawnIds);
+    m.drawnIds.push(pa.id);
+    var pb = rollUnique(m.b, m.drawnIds);
+    m.drawnIds.push(pb.id);
+    return { a: pa, b: pb };
   }
   // Slot kosong tempat karakter ini paling kuat (buat bot).
   function bestSlotFor(c, parts) {
@@ -373,7 +387,8 @@
       mySide: (mode === "online" && window.AFOnline) ? (AFOnline.isHost ? "a" : "b") : "a",
       oppSide: (mode === "online" && window.AFOnline) ? (AFOnline.isHost ? "b" : "a") : "b",
       myPlaced: false, oppPlaced: false, endsAt: 0, startedAt: Date.now(),
-      clockOffset: 0, myRerolls: 0, oppRerolls: 0, rerollExtendMs: 0
+      clockOffset: 0, myRerolls: 0, oppRerolls: 0, rerollExtendMs: 0,
+      drawnIds: []
     };
     cardBattle = null; battleSeq++;
     $("battleMenu").classList.add("hidden");
@@ -390,9 +405,7 @@
     // Tiap ronde: gacha SEPASANG karakter (satu buat lo, satu buat lawan),
     // ditampilin VS kayak di Roblox. Lawan belum pasang — dia lock-in bareng
     // pas lo pasang (bot) atau pas gilirannya (duel).
-    var pa = rollUnique(match.a, []);
-    var pb = rollUnique(match.b, [pa.id]);
-    match.pair = { a: pa, b: pb };
+    match.pair = drawMatchPair(match);
     if (match.round > 1) sfx.roundStart();
     beginTurn("a");
   }
@@ -1060,9 +1073,8 @@
       if (onlineIsHost()) {
         save.cash -= REROLL_COST;
         persist();
-        var pa = rollUnique(match.a, []);
-        var pb = rollUnique(match.b, [pa.id]);
-        match.pair = { a: pa, b: pb };
+        match.pair = drawMatchPair(match);
+        var pa = match.pair.a, pb = match.pair.b;
         match.myRerolls = (match.myRerolls || 0) + 1; // v4.17 (K4)
         // v4.17 (K4): total perpanjangan endsAt per ronde maksimal 1x ROLL_BUFFER_MS.
         if (!(match.rerollExtendMs > 0)) { match.endsAt += ROLL_BUFFER_MS; match.rerollExtendMs = ROLL_BUFFER_MS; }
@@ -1090,9 +1102,7 @@
     if (save.cash < REROLL_COST) { toast("Cash tidak cukup buat reroll (100 Cash)! Menang battle dulu."); return; }
     save.cash -= REROLL_COST;
     // Reroll = sepasang baru (kayak di Roblox): dua-duanya ganti.
-    var pa = rollUnique(activeParts(), []);
-    var pb = rollUnique(match.turn === "a" ? match.b : match.a, [pa.id]);
-    match.pair = match.turn === "a" ? { a: pa, b: pb } : { a: pb, b: pa };
+    match.pair = drawMatchPair(match);
     match.roll = match.pair[match.turn];
     persist();
     sfx.reroll();
@@ -1856,15 +1866,13 @@
   function onlineBeginRound() {
     if (!match || match.over) return;
     if (match.round > 5) { onlineFinishLocal(); return; }
-    var pa = rollUnique(match.a, []);
-    var pb = rollUnique(match.b, [pa.id]);
-    match.pair = { a: pa, b: pb };
+    match.pair = drawMatchPair(match);
     match.endsAt = Date.now() + (ROUND_TIME_MIN + Math.floor(Math.random() * (ROUND_TIME_MAX - ROUND_TIME_MIN + 1))) * 1000 + ROLL_BUFFER_MS;
     match.myPlaced = false;
     match.oppPlaced = false;
     match.myRerolls = 0; match.oppRerolls = 0; match.rerollExtendMs = 0; // v4.17 (K4)
     // ts = jam host saat kirim (B3), placed = status pasang per sisi supaya rejoin (K1) akurat.
-    AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: pa.id, b: pb.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: false, b: false } });
+    AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: match.pair.a.id, b: match.pair.b.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: false, b: false } });
     beginTurn(match.mySide);
   }
 
@@ -2035,12 +2043,10 @@
           break;
         }
         match.oppRerolls = (match.oppRerolls || 0) + 1;
-        var rpa = rollUnique(match.a, []);
-        var rpb = rollUnique(match.b, [rpa.id]);
-        match.pair = { a: rpa, b: rpb };
+        match.pair = drawMatchPair(match);
         // v4.17 (K4): total perpanjangan endsAt per ronde maksimal 1x ROLL_BUFFER_MS.
         if (!(match.rerollExtendMs > 0)) { match.endsAt += ROLL_BUFFER_MS; match.rerollExtendMs = ROLL_BUFFER_MS; }
-        AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: rpa.id, b: rpb.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: match.myPlaced, b: match.oppPlaced } });
+        AFOnline.send({ t: "round", n: match.round, reverse: match.reverse, pair: { a: match.pair.a.id, b: match.pair.b.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: match.myPlaced, b: match.oppPlaced } });
         match.roll = match.pair[match.mySide];
         renderMatch();
         break;
