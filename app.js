@@ -315,7 +315,9 @@
       return (c.name + " " + c.anime + " " + c.move).toLowerCase().indexOf(q) !== -1;
     });
     $("galleryGrid").innerHTML = list.map(function (c, idx) {
-      return cardHtml(c, false, animateStagger === false ? undefined : idx);
+      // 10WH: stagger hanya 12 kartu pertama (yang terlihat); sisanya langsung
+      // tampil tanpa animasi — dulu 159 animasi jalan bersamaan saat tab dibuka.
+      return cardHtml(c, false, animateStagger === false || idx >= 12 ? undefined : idx);
     }).join("") ||
       '<p class="hint">Tidak ketemu. Coba kata lain.</p>';
     galleryDirty = false;
