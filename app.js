@@ -1709,6 +1709,7 @@
     clearRollScene();
     resetMatchBackBtn();
     var isOnline = (match && match.online) || (cardBattle && cardBattle.mode === "online");
+    onlineCancelRejoin(); onlineCancelHostGrace(); // 10WH: keluar sengaja = tidak rejoin
     if (isOnline && !quiet && window.AFOnline) { onlineLeaving = true; AFOnline.leave(); }
     match = null;
     cardBattle = null; battleSeq++;
@@ -1794,6 +1795,97 @@
 
   // ---------------- ONLINE 1v1 (PeerJS) ----------------
   var onlineLeaving = false; // true kalau KITA yang keluar (bukan lawan)
+  // 10WH rejoin: DataChannel putus di tengah match BUKAN lawan keluar.
+  // Tamu coba gabung ulang otomatis (backoff 1/2/4 dtk, maks 3 percobaan,
+  // tiap percobaan dibatasi 6 dtk); host menahan match selama masa tenggang
+  // 30 dtk dan memperpanjang endsAt sebesar waktu putus saat tamu kembali,
+  // jadi tamu tidak kehilangan waktu mikir. Keluar sengaja (pesan leave /
+  // tombol keluar) tetap langsung mengakhiri match tanpa rejoin.
+  var REJOIN_DELAYS_MS = [1000, 2000, 4000];
+  var REJOIN_ATTEMPT_MS = 6000;
+  var HOST_GRACE_MS = 30000;
+  var rejoinActive = false, rejoinAttempts = 0;
+  var rejoinTimer = null, rejoinDeadlineTimer = null;
+  var hostGraceTimer = null, hostGraceStartAt = 0;
+  function onlineInActiveMatch() {
+    return !!((match && match.online && !match.over) ||
+      (cardBattle && cardBattle.mode === "online"));
+  }
+  function onlineCancelRejoin() {
+    rejoinActive = false; rejoinAttempts = 0;
+    clearTimeout(rejoinTimer); rejoinTimer = null;
+    clearTimeout(rejoinDeadlineTimer); rejoinDeadlineTimer = null;
+  }
+  function onlineCancelHostGrace() {
+    clearTimeout(hostGraceTimer); hostGraceTimer = null;
+    hostGraceStartAt = 0;
+  }
+  function onlineScheduleRejoin(delayMs) {
+    clearTimeout(rejoinTimer);
+    clearTimeout(rejoinDeadlineTimer); rejoinDeadlineTimer = null;
+    var label = "Koneksi putus — menyambung ulang… (percobaan " +
+      (rejoinAttempts + 1) + "/" + REJOIN_DELAYS_MS.length + ")";
+    $("roomStatus").className = "hint status-warn";
+    $("roomStatus").textContent = label;
+    var tl = $("turnLabel"); if (tl) tl.textContent = label;
+    rejoinTimer = setTimeout(onlineAttemptRejoin, delayMs);
+  }
+  function onlineAttemptRejoin() {
+    rejoinTimer = null;
+    if (!rejoinActive || onlineLeaving || !window.AFOnline || AFOnline.isHost) return;
+    if (!onlineInActiveMatch()) { onlineCancelRejoin(); return; }
+    rejoinAttempts++;
+    AFOnline.retryJoin(); // peer baru ke room yang sama; host kirim welcome+round (resync)
+    clearTimeout(rejoinDeadlineTimer);
+    rejoinDeadlineTimer = setTimeout(onlineRejoinFailed, REJOIN_ATTEMPT_MS);
+  }
+  function onlineRejoinFailed() {
+    if (!rejoinActive) return;
+    clearTimeout(rejoinDeadlineTimer); rejoinDeadlineTimer = null;
+    if (onlineLeaving || !onlineInActiveMatch()) { onlineCancelRejoin(); return; }
+    if (rejoinAttempts >= REJOIN_DELAYS_MS.length) { onlineGiveUpRejoin(); return; }
+    onlineScheduleRejoin(REJOIN_DELAYS_MS[rejoinAttempts]);
+  }
+  function onlineGiveUpRejoin() {
+    var code = window.AFOnline ? AFOnline.roomCode : "";
+    var name = window.AFOnline ? AFOnline.myName : "";
+    onlineCancelRejoin();
+    onlineOpponentLeft(); // final: match dibatalkan + peer dihancurkan
+    // Pertahankan kode/nama supaya COBA LAGI manual tetap bisa jalan
+    // (pola yang sama seperti failJoinTimeout di online.js).
+    if (window.AFOnline && code) { AFOnline.roomCode = code; AFOnline.myName = name; }
+    $("roomStatus").className = "hint status-warn";
+    $("roomStatus").textContent = "Gagal menyambung ulang ke host — tap COBA LAGI buat gabung lagi.";
+    if (code) $("retryJoinBtn").classList.remove("hidden");
+  }
+  function onlineStartHostGrace() {
+    if (hostGraceTimer) return; // sudah menunggu — jangan reset tenggang
+    hostGraceStartAt = Date.now();
+    toast("Lawan putus — menunggu menyambung ulang…");
+    $("roomStatus").className = "hint status-warn";
+    $("roomStatus").textContent = "Lawan putus — menunggu menyambung ulang…";
+    var tl = $("turnLabel");
+    if (tl) tl.textContent = "Lawan putus — menunggu menyambung ulang…";
+    hostGraceTimer = setTimeout(function () {
+      hostGraceTimer = null; hostGraceStartAt = 0;
+      onlineOpponentLeft(); // tenggang habis: baru sekarang match dibatalkan
+    }, HOST_GRACE_MS);
+  }
+  // DataChannel putus (bukan pesan leave): rejoin/tenggang, bukan batal instan.
+  function onlineHandleDisconnected() {
+    if (onlineLeaving) return; // kita yang keluar
+    if (!window.AFOnline) { onlineOpponentLeft(); return; }
+    if (AFOnline.isHost) {
+      if (onlineInActiveMatch()) onlineStartHostGrace();
+      else onlineOpponentLeft();
+      return;
+    }
+    if (rejoinActive) { onlineRejoinFailed(); return; } // percobaan rejoin ikut putus
+    if (!onlineInActiveMatch()) { onlineOpponentLeft(); return; }
+    rejoinActive = true; rejoinAttempts = 0;
+    toast("Koneksi putus — menyambung ulang…");
+    onlineScheduleRejoin(REJOIN_DELAYS_MS[0]);
+  }
   function onlineIsHost() { return match && match.online && window.AFOnline && AFOnline.isHost; }
   function onlineMyParts() { return match[match.mySide]; }
   function onlineOppParts() { return match[match.oppSide]; }
@@ -1821,6 +1913,7 @@
     onlineWatchdog = setInterval(function () {
       if (!match || !match.online || match.over) { onlineStopWatchdog(); return; }
       if (!window.AFOnline || !AFOnline.connected) return; // DataChannel belum hidup: status "Menyambung ulang…"
+      if (rejoinActive || hostGraceTimer) return; // 10WH: rejoin/tenggang sedang jalan
       if (Date.now() - onlineLastMsgAt >= 15000) {
         if (!onlineStale) { onlineStale = true; toast("Lawan tidak merespons — cek koneksi."); }
         var tl = $("turnLabel");
@@ -1920,6 +2013,13 @@
     stopTimer();
     if (!match || match.over) return;
     if (!onlineIsHost()) { renderMatch(); return; }
+    // 10WH: tamu sedang putus dalam masa tenggang — jangan auto-place
+    // buat dia; endsAt diperpanjang saat dia kembali, timer jalan lagi.
+    if (hostGraceTimer) { setTimeout(onlineTimeout, 1000); return; }
+    // 10WH: panggilan tertunda dari masa tenggang bisa tiba SETELAH tamu
+    // kembali dan endsAt diperpanjang — jangan auto-place kalau waktu
+    // ronde ternyata masih ada.
+    if (match.endsAt > Date.now() + 250) { startTimer(); return; }
     var mRef = match, roundToken = match.round; // v4.17 (B2): token ronde untuk timer 1,5 dtk
     setTimeout(function () {
       if (!match || match !== mRef || match.over) return;
@@ -1982,6 +2082,19 @@
       case "join": // host: tamu masuk
         if (window.AFOnline) AFOnline.oppName = msg.name || "Pemain 2";
         var inMatch = !!(match && !match.over && match.pair && match.pair.a);
+        var rejoined = !!hostGraceTimer;
+        if (rejoined) {
+          // 10WH: tamu kembali dalam masa tenggang — kembalikan waktu
+          // mikir yang hilang selama putus (minimal sisa 3 dtk kalau
+          // dia belum pasang), lalu timer host jalan lagi.
+          var downtimeMs = Date.now() - hostGraceStartAt;
+          onlineCancelHostGrace();
+          if (inMatch) {
+            match.endsAt += downtimeMs;
+            if (!match.oppPlaced) match.endsAt = Math.max(match.endsAt, Date.now() + 3000);
+            renderMatch(); startTimer();
+          }
+        }
         if (inMatch) {
           AFOnline.send({ t: "welcome", name: AFOnline.myName, inMatch: true,
             round: { n: match.round, reverse: match.reverse, pair: { a: match.pair.a.id, b: match.pair.b.id }, endsAt: match.endsAt, a: match.a, b: match.b, ts: Date.now(), placed: { a: match.myPlaced, b: match.oppPlaced } } });
@@ -1994,12 +2107,15 @@
           AFOnline.send({ t: "welcome", name: AFOnline.myName, inMatch: false });
         }
         $("roomStatus").className = "hint status-ok";
-        $("roomStatus").textContent = "Lawan masuk: " + AFOnline.oppName + " — tap MULAI MATCH.";
+        $("roomStatus").textContent = rejoined && inMatch
+          ? "Lawan tersambung lagi — ronde " + match.round + "/5 lanjut."
+          : "Lawan masuk: " + AFOnline.oppName + " — tap MULAI MATCH.";
         $("startOnlineBtn").classList.remove("hidden");
         sfx.roomJoin();
-        toast(AFOnline.oppName + " masuk room!");
+        toast(rejoined ? AFOnline.oppName + " tersambung lagi!" : AFOnline.oppName + " masuk room!");
         break;
       case "welcome": // tamu: host jawab
+        onlineCancelRejoin(); // 10WH: resync diterima — rejoin selesai
         if (window.AFOnline) AFOnline.oppName = msg.name || "Pemain 1";
         if (msg.inMatch && msg.round) {
           onlineApplyRound(msg.round, true); // v4.17 (K1): ronde berapa pun + resync penuh
@@ -2079,13 +2195,15 @@
         break;
       case "pong":
         break;
-      case "leave":
+      case "leave": // keluar SENGAJA — langsung berakhir, tanpa tenggang/rejoin
+        onlineCancelRejoin(); onlineCancelHostGrace();
         onlineOpponentLeft();
         break;
     }
   }
 
   function onlineOpponentLeft() {
+    onlineCancelRejoin(); onlineCancelHostGrace();
     if (onlineLeaving) { onlineLeaving = false; return; } // kita yang keluar
     var wasHost = window.AFOnline && AFOnline.isHost;
     var cb = (cardBattle && cardBattle.mode === "online") ? cardBattle : null;
@@ -2160,6 +2278,10 @@
           if (AFOnline.isHost) {
             $("roomStatus").className = "hint status-warn";
             $("roomStatus").textContent = "ROOM PUTUS — menyambung ulang... Jangan pindah aplikasi / kunci HP.";
+          } else if (rejoinActive || onlineInActiveMatch()) {
+            // 10WH: di tengah match, rejoin otomatis yang menangani.
+            $("roomStatus").className = "hint status-warn";
+            $("roomStatus").textContent = "Koneksi putus — menyambung ulang…";
           } else {
             $("roomStatus").className = "hint status-warn";
             $("roomStatus").textContent = "Koneksi putus — tap COBA LAGI buat gabung ulang.";
@@ -2186,10 +2308,11 @@
         case "message":
           onlineHandleMessage(ev.msg);
           break;
-        case "disconnected":
-          onlineOpponentLeft();
+        case "disconnected": // 10WH: putus != keluar — tenggang (host) / rejoin (tamu)
+          onlineHandleDisconnected();
           break;
         case "peer-unavailable":
+          if (rejoinActive) { onlineRejoinFailed(); break; } // 10WH: percobaan berikutnya
           sfx.error();
           $("roomStatus").className = "hint status-warn";
           $("roomStatus").textContent = ev.message;
@@ -2197,6 +2320,7 @@
           toast("Room " + ev.code + " tidak ketemu.");
           break;
         case "error":
+          if (rejoinActive) { onlineRejoinFailed(); break; } // 10WH: percobaan berikutnya
           // v4.2: sebelumnya case ini HANYA toast — roomStatus tetap
           // "Join room ..." dan COBA LAGI tidak muncul, jadi user mentok.
           // Sekarang error generik (termasuk timeout join) juga menampilkan
@@ -2209,6 +2333,7 @@
           toast(ev.message || "Terjadi error koneksi.");
           break;
         case "left":
+          onlineCancelRejoin(); onlineCancelHostGrace();
           onlineLeaving = false;
           onlineResetRoomPanel();
           break;
