@@ -140,6 +140,18 @@ body:has(#arena:not(.hidden)) .tabs { display: none; }
   transition: transform 100ms ease, box-shadow 100ms ease;
 }
 .card:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 #111; }
+/* 10WH: kartu galeri di luar layar tidak di-layout/paint sampai dekat viewport.
+   contain-intrinsic-size = tinggi konten terukur agar total halaman sama seperti
+   tanpa CV (25.471 vs 25.463px @390px; kartu median 299px, baris grid mengikuti
+   kartu tertinggi 313/328px); desktop img 164px (+16) -> 313px; auto mengingat
+   ukuran asli tiap kartu setelah pertama dirender, jadi scrollbar tidak loncat. */
+#galleryGrid .card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 313px;
+}
+@media (max-width: 560px) {
+  #galleryGrid .card { contain-intrinsic-size: auto 297px; }
+}
 .card-stagger { animation: cardStaggerIn 180ms ease-out both; }
 .card.selected { box-shadow: 0 0 0 3px #FFEB3B, 4px 4px 0 #111; }
 .card img, .card .img-fallback {
