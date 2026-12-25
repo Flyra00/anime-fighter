@@ -23,6 +23,7 @@
     roomCode: "",
     connected: false,
     reconnecting: false,
+    leaving: false, // 10WH: true = keluar SENGAJA — jangan redial/reconnect
     onEvent: null, // function (ev) — ev = {type, ...}
   };
 
@@ -223,6 +224,7 @@
   var dataRetryTimer = null;
   function redialDataChannel(p, attempt) {
     clearTimeout(dataRetryTimer);
+    if (Online.leaving) return; // 10WH: keluar sengaja tidak boleh dihidupkan lagi
     if (!p || p.destroyed || p.disconnected) return;
     if (Online.conn && Online.conn.open) return; // DataChannel baru sudah hidup
     // Conn lama sudah mati: lepas referensinya SEBELUM close, supaya handler "close"-nya
@@ -245,6 +247,7 @@
     dataRetryTimer = setTimeout(function () { redialDataChannel(p, attempt + 1); }, 2000);
   }
   function tryReconnect() {
+    if (Online.leaving) return; // 10WH
     var p = Online.peer;
     if (!p || p.destroyed || !p.disconnected) return;
     if (Online.reconnecting) return;
@@ -364,6 +367,7 @@
   Online.createRoom = function (name) {
     if (!peerReady()) { emit({ type: "error", message: "PeerJS tidak bisa dimuat — cek internet lalu refresh." }); return; }
     Online.destroy();
+    Online.leaving = false; // room baru = niat baru
     Online.isHost = true;
     Online.myName = name || "Pemain 1";
     Online.roomCode = makeCode();
@@ -381,6 +385,7 @@
     var cleanCode = (code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (cleanCode.length < 4) { emit({ type: "error", message: "Kode room tidak valid." }); return; }
     Online.destroy();
+    Online.leaving = false; // join/rejoin baru = niat baru
     Online.isHost = false;
     Online.myName = name || "Pemain 2";
     Online.roomCode = cleanCode;
@@ -437,6 +442,20 @@
 
   // Keluar room (kirim leave dulu kalau masih terhubung).
   Online.leave = function (quiet) {
+    Online.leaving = true; // 10WH: tandai SEBELUM destroy — redial/reconnect berhenti
+    if (!quiet && Online.connected) {
+      // 10WH: beri pesan leave waktu terkirim SEBELUM DataChannel ditutup.
+      // Tanpa jeda ini pesan bisa hilang dan lawan mengira kita cuma putus
+      // (lalu menunggu rejoin / mencoba gabung ulang ke room yang sudah ditinggal).
+      Online.send({ t: "leave" });
+      var peerAtLeave = Online.peer;
+      setTimeout(function () {
+        if (Online.peer !== peerAtLeave) return; // room/join baru sudah jalan
+        Online.destroy();
+        emit({ type: "left" });
+      }, 400);
+      return;
+    }
     if (!quiet) Online.send({ t: "leave" });
     Online.destroy();
     emit({ type: "left" });
