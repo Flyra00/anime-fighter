@@ -450,8 +450,31 @@
       if (c && c.img) { var im = new Image(); im.src = c.img; }
     });
   }
+  // 10WH: koneksi lambat / hemat data — unduhan non-esensial (prewarm
+  // gambar, streaming BGM) ditunda supaya startup solo tidak berebut
+  // bandwidth dengan aset kritis.
+  function slowConnection() {
+    try {
+      var c = navigator.connection;
+      if (!c) return false;
+      if (c.saveData) return true;
+      return c.effectiveType === "slow-2g" || c.effectiveType === "2g";
+    } catch (e) { return false; }
+  }
+  var prewarmDone = false;
   function prewarmRollImages() {
+    if (prewarmDone) return;
+    if (slowConnection()) return; // preloadChars saat match mulai tetap jalan
+    prewarmDone = true;
     preloadChars(CHARACTERS.slice(0, 24));
+  }
+  // Prewarm tidak lagi unconditional di startup (24 gambar ~1,28 MB):
+  // jalan saat idle setelah load, atau lebih awal begitu tab BATTLE dibuka.
+  function schedulePrewarm() {
+    if (slowConnection()) return;
+    var run = function () { prewarmRollImages(); };
+    if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 4000 });
+    else setTimeout(run, 3000);
   }
   // Pilih decoy roll: tidak ada dua gambar berurutan yang sama, dan decoy
   // terakhir bukan gambar kartu yang akan mendarat.
@@ -1769,6 +1792,7 @@
       var tabId = tab.getAttribute("data-tab");
       $("tab-" + tabId).classList.add("active");
       if (tabId === "gallery" && galleryDirty) renderGallery();
+      if (tabId === "battle") prewarmRollImages(); // 10WH: intent battle = prewarm sekarang
     });
   });
   $("soundBtn").addEventListener("click", function () {
@@ -2217,13 +2241,68 @@
   }
 
   // ---------------- ROOM UI ----------------
+  // 10WH: PeerJS (~93 KB) tidak lagi dimuat sinkron di startup — solo play
+  // tidak boleh menunggu CDN. Library dimuat lazy saat panel online pertama
+  // dibuka, dengan status memuat + penanganan gagal (koneksi putus) yang
+  // bisa dicoba lagi tanpa refresh halaman.
+  var peerLoadState = (typeof Peer !== "undefined") ? "ready" : "idle"; // idle|loading|ready|failed
+  function setRoomButtonsEnabled(on) {
+    ["createRoomBtn", "joinRoomBtn", "retryJoinBtn"].forEach(function (id) {
+      var b = $(id); if (b) b.disabled = !on;
+    });
+  }
+  function loadPeerJS() {
+    if (peerLoadState === "ready" || peerLoadState === "loading") return;
+    peerLoadState = "loading";
+    setRoomButtonsEnabled(false);
+    var st = $("roomStatus");
+    if (st) { st.className = "hint"; st.textContent = "Memuat mode online…"; }
+    var done = false;
+    var fail = function () {
+      if (done) return; done = true;
+      peerLoadState = "failed";
+      setRoomButtonsEnabled(false);
+      if (st) {
+        st.className = "hint status-warn";
+        st.textContent = "Mode online gagal dimuat. Periksa koneksi, lalu tap 1VS1 ONLINE untuk mencoba lagi.";
+      }
+      toast("Mode online gagal dimuat — periksa koneksi lalu coba lagi.");
+    };
+    var timer = setTimeout(fail, 15000);
+    var s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js";
+    s.onload = function () {
+      if (done) return;
+      if (typeof Peer === "undefined") { clearTimeout(timer); fail(); return; }
+      done = true; clearTimeout(timer);
+      peerLoadState = "ready";
+      setRoomButtonsEnabled(true);
+      if (st && !$("roomPanel").classList.contains("hidden")) {
+        st.className = "hint";
+        st.textContent = "Bikin room baru atau gabung pakai kode teman lo.";
+      }
+    };
+    s.onerror = function () { clearTimeout(timer); fail(); };
+    document.head.appendChild(s);
+  }
+  function ensurePeerJS() {
+    if (peerLoadState === "ready") return true;
+    loadPeerJS();
+    return false;
+  }
   $("onlineBtn").addEventListener("click", function () {
     sfx.click();
-    if (typeof Peer === "undefined") { toast("Mode online tidak bisa dimuat — cek internet lalu refresh halaman."); return; }
-    $("roomPanel").classList.toggle("hidden");
+    var panel = $("roomPanel");
+    if (peerLoadState === "failed" && !panel.classList.contains("hidden")) {
+      loadPeerJS(); // tap lagi = coba muat ulang, panel tetap terbuka
+      return;
+    }
+    panel.classList.toggle("hidden");
+    if (!panel.classList.contains("hidden")) loadPeerJS();
   });
   $("createRoomBtn").addEventListener("click", function () {
     sfx.click();
+    if (!ensurePeerJS()) return; // 10WH: PeerJS masih dimuat / gagal — status sudah ditampilkan
     var name = ($("playerNameInput").value || "").trim();
     $("roomStatus").textContent = "Bikin room...";
     netBusy($("createRoomBtn"), "Menyambung…"); // v4.19 (U6)
@@ -2231,6 +2310,7 @@
   });
   $("joinRoomBtn").addEventListener("click", function () {
     sfx.click();
+    if (!ensurePeerJS()) return;
     var name = ($("playerNameInput").value || "").trim();
     var code = ($("roomCodeInput").value || "").trim();
     if (!code) { sfx.error(); toast("Masukin kode room dulu."); return; }
@@ -2244,6 +2324,7 @@
   });
   $("retryJoinBtn").addEventListener("click", function () {
     sfx.click();
+    if (!ensurePeerJS()) return;
     $("retryJoinBtn").classList.add("hidden");
     $("roomStatus").className = "hint";
     $("roomStatus").textContent = "Mencoba gabung ulang ke room " + (AFOnline.roomCode || "") + "...";
@@ -2443,9 +2524,19 @@
       }, Math.max(0, holdMs || 0));
     });
   }
-  function bgmApply() {
+  // 10WH: di koneksi lambat / hemat data, BGM (~1,9 MB) tidak di-stream
+  // otomatis di startup. Aksi eksplisit user (toggle musik, pilih track,
+  // upload/URL) melewati gate ini lewat force=true. File custom dari
+  // IndexedDB (blob lokal, tanpa jaringan) selalu boleh.
+  function bgmGated() {
+    if (!save.music.on) return false;
+    if (bgmCustomBlobUrl && save.music.track === "custom") return false;
+    return slowConnection();
+  }
+  function bgmApply(force) {
     var a = bgmEl(); if (!a) return;
     bgmDuckCancel(false);
+    if (!force && bgmGated()) { try { a.pause(); } catch (e) {} return; }
     var src = bgmSrc();
     try {
       if (a.getAttribute("data-src") !== src) { a.src = src; a.setAttribute("data-src", src); }
@@ -2467,9 +2558,10 @@
     var vol = $("musicVol"); if (vol) vol.value = save.music.vol;
     var vl = $("musicVolLabel"); if (vl) vl.textContent = save.music.vol + "%";
     var st = $("musicStatus");
-    if (st) st.textContent = save.music.track === "custom"
+    if (st) st.textContent = (save.music.track === "custom"
       ? (bgmCustomIsUrl ? "MP3 dari URL" : "MP3 upload lo") + (save.music.on ? "" : " (mati)")
-      : t.label + " — " + t.sub + (save.music.on ? "" : " (mati)");
+      : t.label + " — " + t.sub + (save.music.on ? "" : " (mati)"))
+      + (bgmGated() ? " — ditunda (koneksi lambat / hemat data)" : "");
     var box = $("trackChips"); if (!box) return;
     var html = "";
     for (var i = 0; i < BGM_TRACKS.length; i++) {
@@ -2482,7 +2574,7 @@
     var chips = box.querySelectorAll(".track-chip");
     for (var j = 0; j < chips.length; j++) chips[j].addEventListener("click", function () {
       save.music.track = this.getAttribute("data-track");
-      persist(); renderMusicUI(); bgmApply(); sfx.click();
+      persist(); renderMusicUI(); bgmApply(true); sfx.click();
     });
   }
 
@@ -2583,7 +2675,7 @@
     if (modal) modal.addEventListener("click", function (e) { if (e.target === modal) modal.classList.add("hidden"); });
     var tog = $("musicToggleBtn");
     if (tog) tog.addEventListener("click", function () {
-      save.music.on = !save.music.on; persist(); renderMusicUI(); bgmApply(); sfx.click();
+      save.music.on = !save.music.on; persist(); renderMusicUI(); bgmApply(true); sfx.click();
     });
     var vol = $("musicVol");
     if (vol) vol.addEventListener("input", function () {
@@ -2599,7 +2691,7 @@
       idbPut("bgmCustom", f, function (ok) {
         bgmCustomBlobUrl = URL.createObjectURL(f); bgmCustomIsUrl = false;
         save.music.track = "custom"; save.music.url = "";
-        persist(); renderMusicUI(); bgmApply();
+        persist(); renderMusicUI(); bgmApply(true);
         toast(ok ? "MP3 lo tersimpan — jadi backsound." : "MP3 jalan untuk sesi ini saja (penyimpanan browser diblokir).");
       });
     });
@@ -2613,7 +2705,7 @@
       bgmCustomBlobUrl = null; bgmCustomIsUrl = true;
       save.music.track = "custom"; save.music.url = u;
       if (musicUrlRow) musicUrlRow.classList.add("hidden");
-      persist(); renderMusicUI(); bgmApply();
+      persist(); renderMusicUI(); bgmApply(true);
       toast("Backsound dari URL — kalau gagal dimuat, balik ke Overtaken.");
     }
     if (urlBtn && musicUrlRow) urlBtn.addEventListener("click", function () {
@@ -2665,7 +2757,7 @@
       save.anim = d.anim; save.motionBannerDismissed = d.motionBannerDismissed;
       applyMotionPref(); renderAnimUI();
       bgmCustomBlobUrl = null; bgmCustomIsUrl = false; bgCustomBlobUrl = null;
-      persist(); renderMusicUI(); renderBgUI(); applyBg(); bgmApply();
+      persist(); renderMusicUI(); renderBgUI(); applyBg(); bgmApply(true);
       toast("Pengaturan direset.");
     });
     // Muat file custom dari IndexedDB (kalau ada), lalu terapkan semuanya.
@@ -2682,7 +2774,7 @@
     document.addEventListener("visibilitychange", function () {
       var a = bgmEl(); if (!a) return;
       if (document.hidden) a.pause();
-      else if (save.music.on) { var p = a.play(); if (p && p.catch) p.catch(function () {}); }
+      else if (save.music.on && a.getAttribute("data-src")) { var p = a.play(); if (p && p.catch) p.catch(function () {}); }
     });
   }
 
@@ -2713,19 +2805,16 @@
   initRollOverlay(); // v4.14: pre-render 14 partikel pool sekali saat startup
   applyMotionPref(); // v4.9.3: gate efek animasi (ikut Windows / toggle)
   renderAnimUI();
-  prewarmRollImages(); // v4.9.3: gambar roll di-cache dulu supaya tidak blank
+  schedulePrewarm(); // 10WH: prewarm gambar roll saat idle / tab BATTLE, bukan di startup
   $("galleryCount").textContent = "(" + CHARACTERS.length + ")";
   onlineSetupHandlers();
-  if (typeof Peer === "undefined") {
-    $("onlineBtn").disabled = true;
-    $("onlineBtn").textContent = "1VS1 ONLINE (BUTUH INTERNET)";
-  }
   // Link invite: ?join=XXXXXX -> buka panel room + isi kode.
   var joinParam = null;
   try { joinParam = new URLSearchParams(location.search).get("join"); } catch (e) {}
   if (joinParam) {
     document.querySelector('.tab[data-tab="battle"]').click();
     $("roomPanel").classList.remove("hidden");
+    loadPeerJS(); // 10WH: link invite = panel online dibuka, muat PeerJS sekarang
     $("roomCodeInput").value = joinParam.toUpperCase().replace(/[^A-Z0-9]/g, "");
     toast("Kode room " + joinParam.toUpperCase() + " terdeteksi — isi nama lalu tap GABUNG.");
   }
