@@ -312,7 +312,7 @@
     var list = CHARACTERS.filter(function (c) {
       if (f && rarityOf(c) !== f) return false;
       if (!q) return true;
-      return (c.name + " " + c.anime + " " + c.move).toLowerCase().indexOf(q) !== -1;
+      return charSearchKey(c).indexOf(q) !== -1;
     });
     $("galleryGrid").innerHTML = list.map(function (c, idx) {
       return cardHtml(c, false, animateStagger === false ? undefined : idx);
