@@ -17,7 +17,7 @@
 // rumus damage Roblox (max(2, ATK - floor(DEF/3))), pemenang = skor duel.
 // Layar akhir nunjukin TIM LO; deck lawan di balik tombol. Save di localStorage.
 // v4.11: showdown dihapus -> adu kartu (HP + damage Roblox) + layar akhir
-// tim LO + tombol LIHAT DECK LAWAN + LEWATI. Rarity dari AVG (v4.10) tetap.
+// tim LO + tombol LIHAT DECK LAWAN + LEWATI. Rarity dari POWER (v4.10) tetap.
 // v4.12: Obito pakai form terakhir (Juubi, gambar lokal) + efek dapet kartu
 // langka naik per tier (jeda/suara/glow/banner/lompatan/kilat).
 (function () {
@@ -235,6 +235,11 @@
   }
   // Nilai 1 stat (0-100) dari lore.
   function statOf(c, key) {
+    var k = canonOf(c);
+    if (key === "str") return Math.round(tierPts(DC_PTS, k.dc));
+    if (key === "spd") return Math.round(tierPts(SPD_PTS, k.speed));
+    if (key === "abi") return Math.round(k.hax * 10);
+    if (key === "dur") return Math.round(tierPts(DC_PTS, k.dur));
     if (c.stats && typeof c.stats[key] === "number") return c.stats[key];
     if (key === "str") return c.atk || 50;
     if (key === "spd") return c.spd || 50;
@@ -247,11 +252,12 @@
   }
   function statLine(c) {
     if (c.stats) {
-      return '<span class="stat-chip">STR <b>' + c.stats.str + '</b></span>' +
-        '<span class="stat-chip">SPD <b>' + c.stats.spd + '</b></span>' +
-        '<span class="stat-chip">ABI <b>' + c.stats.abi + '</b></span>' +
-        '<span class="stat-chip">IQ <b>' + c.stats.iq + '</b></span>' +
-        '<span class="stat-chip">DUR <b>' + c.stats.dur + '</b></span>';
+      var k = canonOf(c);
+      return '<span class="stat-chip">DC <b>T' + k.dc + '</b></span>' +
+        '<span class="stat-chip">SPD <b>T' + k.speed + '</b></span>' +
+        '<span class="stat-chip">HAX <b>' + k.hax + '</b></span>' +
+        '<span class="stat-chip">DUR <b>T' + k.dur + '</b></span>' +
+        '<span class="stat-chip">POWER <b>' + charPower(c).toFixed(0) + '</b></span>';
     }
     return '<span class="stat-chip">ATK <b>' + c.atk + '</b></span>' +
       '<span class="stat-chip">DEF <b>' + c.def + '</b></span>' +
@@ -1310,7 +1316,7 @@
     return total;
   }
   // Penentu pemenang SHOWDOWN 100% deterministik & simetris di kedua device online:
-  // 1) AVG 5 slot lore (integer sum 0..500; Reverse: terendah menang)
+  // 1) POWER 5 slot lore (integer sum 0..500; Reverse: terendah menang)
   // 2) Tie-break 1: jumlah stat keseluruhan 5 karakter (Reverse: terendah menang)
   // 3) Tie-break 2: firstStrikerIsA (spd->atk->id) pada slot pertama yang berbeda (Reverse dibalik)
   // 4) Semua seri (papan identik) = "draw" — SERI yang sama di kedua device, bukan mySide
@@ -1323,7 +1329,7 @@
     });
     if (sumA !== sumB) return reverse ? (sumA < sumB ? "A" : "B") : (sumA > sumB ? "A" : "B");
     var allA = sumAllCharStats(localParts), allB = sumAllCharStats(oppParts);
-    // v4.17 (C1): tie-break 2 juga membalik di Reverse — dulu cuma AVG yang menghormati
+    // v4.17 (C1): tie-break 2 juga membalik di Reverse — dulu cuma POWER yang menghormati
     // Reverse, jadi pemenangnya bisa melawan aturan yang tampil di UI.
     if (allA !== allB) return (reverse ? allA < allB : allA > allB) ? "A" : "B";
     for (var i = 0; i < SLOT_DEFS.length; i++) {
@@ -1367,7 +1373,7 @@
       '<div class="sd-panel sd-panel-a" id="sdPanelA">' +
       '<div class="sd-panel-head"><span>' + esc(cb.myName) + '</span><span class="sd-crown hidden" id="sdCrownA">👑</span></div>' +
       '<div class="sd-rows">' + rowsA + '</div>' +
-      '<div class="sd-avg-box"><span class="sd-avg-cap">AVG SCORE</span><b class="sd-avg-num" id="sdAvgA">0.0</b></div>' +
+      '<div class="sd-avg-box"><span class="sd-avg-cap">POWER</span><b class="sd-avg-num" id="sdAvgA">0.0</b></div>' +
       '</div>' +
       '<div class="sd-center" id="sdCenter">' +
       '<div class="sd-cd-badge" id="sdCd">3</div>' +
@@ -1376,7 +1382,7 @@
       '<div class="sd-panel sd-panel-b" id="sdPanelB">' +
       '<div class="sd-panel-head"><span>' + esc(cb.oppName) + '</span><span class="sd-crown hidden" id="sdCrownB">👑</span></div>' +
       '<div class="sd-rows">' + rowsB + '</div>' +
-      '<div class="sd-avg-box"><span class="sd-avg-cap">AVG SCORE</span><b class="sd-avg-num" id="sdAvgB">0.0</b></div>' +
+      '<div class="sd-avg-box"><span class="sd-avg-cap">POWER</span><b class="sd-avg-num" id="sdAvgB">0.0</b></div>' +
       '</div>' +
       '<div class="sd-slam-flash" id="sdFlash" aria-hidden="true"></div>' +
       '</div>';
@@ -1548,7 +1554,7 @@
       sfx.sdSlam();
     });
 
-    // 3) AVG count-up + reveal 5 slot sambil panel tetap menempel (t = 2250..4500ms)
+    // 3) POWER count-up + reveal 5 slot sambil panel tetap menempel (t = 2250..4500ms)
     var revealStartT = impactT + SD_IMPACT_HOLD_MS;
     for (var i = 0; i < 5; i++) {
       (function (slotIdx) {
@@ -1637,14 +1643,14 @@
     var winner = cb.winner;
     var msg;
     if (winner === "draw") { // v4.17 (C1): seri — tidak ada reward, teks sama di kedua device
-      msg = "SERI! AVG " + cb.avgA.toFixed(1) + " vs " + cb.avgB.toFixed(1) + ".";
+      msg = "SERI! POWER " + cb.avgA.toFixed(1) + " vs " + cb.avgB.toFixed(1) + ".";
       sfx.sdWinnerPop();
     } else if (winner === "A") {
-      msg = "👑 MENANG! AVG " + cb.avgA.toFixed(1) + " vs " + cb.avgB.toFixed(1) + ". +100 Cash, +1 Win!";
+      msg = "👑 MENANG! POWER " + cb.avgA.toFixed(1) + " vs " + cb.avgB.toFixed(1) + ". +100 Cash, +1 Win!";
       if (cb.mode === "bot" || cb.mode === "online") { save.cash += WIN_REWARD; save.wins++; }
       sfx.win(); sfx.coin();
     } else {
-      msg = "KALAH. AVG " + cb.avgA.toFixed(1) + " vs " + cb.avgB.toFixed(1) + ". +15 Cash.";
+      msg = "KALAH. POWER " + cb.avgA.toFixed(1) + " vs " + cb.avgB.toFixed(1) + ". +15 Cash.";
       if (cb.mode === "bot" || cb.mode === "online") save.cash += LOSE_REWARD;
       sfx.lose();
     }
@@ -1657,7 +1663,7 @@
     var resCls = winner === "A" ? "sd-result sd-result-win" : (winner === "draw" ? "sd-result" : "sd-result sd-result-lose");
     $("battleResult").innerHTML =
       '<div class="' + resCls + '">' + esc(msg) + '</div>' +
-      '<div class="cb-sub">AVG SCORE lo <b>' + cb.avgA.toFixed(1) + '</b> <span class="sd-grade-chip">GRADE ' + cb.gradeA + '</span> · AVG lawan <b>' + cb.avgB.toFixed(1) + '</b> (Grade ' + cb.gradeB + ')</div>' +
+      '<div class="cb-sub">POWER lo <b>' + cb.avgA.toFixed(1) + '</b> <span class="sd-grade-chip">GRADE ' + cb.gradeA + '</span> · POWER lawan <b>' + cb.avgB.toFixed(1) + '</b> (Grade ' + cb.gradeB + ')</div>' +
       sdRevealGroupHtml(cb.myName, cb.a, cb.b, winner === "A", winner === "B", 0, "sd-team-left", cb.reverse) +
       '<div class="cb-deckrow"><button id="deckBtn" class="btn btn-blue btn-big">LIHAT DECK LAWAN</button></div>' +
       '<div id="oppDeckBox"></div>' +
